@@ -1,0 +1,23 @@
+services:
+  webdeob:
+    image: "${DOCKER_NS:-algorithmss}/iosdeob-webdeob:${TAG:-latest}"
+    ports:
+      - "127.0.0.1:${WEBDEOB_PORT:-8080}:8080"
+    environment:
+      DATABASE_PATH: /data/webdeob.db
+      WEBDEOB_INTERNAL_HOSTS: "${WEBDEOB_INTERNAL_HOSTS:-}"
+      WEBDEOB_INTERNAL_NETWORKS: "${WEBDEOB_INTERNAL_NETWORKS:-}"
+    volumes:
+      - captures:/data
+    restart: unless-stopped
+
+  mcp:
+    profiles: ["mcp"]
+    image: "${DOCKER_NS:-algorithmss}/iosdeob-webdeob-mcp:${TAG:-latest}"
+    environment:
+      WEBDEOB_API_BASE: http://webdeob:8080/api
+    depends_on:
+      - webdeob
+
+volumes:
+  captures:

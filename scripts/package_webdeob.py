@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = "webdeob-standalone"
 TEMPLATE_FILES = {
     "compose.yaml": "compose.yaml",
+    "compose.pull.yaml": "compose.pull.yaml",
     ".env.example": ".env.example",
     "Dockerfile": "Dockerfile",
     "Dockerfile.mcp": "Dockerfile.mcp",

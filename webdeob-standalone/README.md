@@ -1,16 +1,20 @@
 # WebDeOb
 
-Extract this archive, open a terminal in the extracted `WebDeOb` folder,
-and run:
+Extract this archive and open a terminal in the extracted `WebDeOb` folder.
+If the publisher uses a different Docker Hub namespace or tag, copy
+`.env.example` to `.env` and set `DOCKER_NS` and `TAG` to match. Sign in with
+`docker login` if you pull from private repositories. Then run:
 
 ```sh
-docker compose up --build -d
+docker compose -f compose.pull.yaml pull
+docker compose -f compose.pull.yaml up -d
 ```
 
-Open [WebDeOb](http://localhost:8080). Docker Compose builds one service
-and stores captures in the `captures` named volume. If port 8080 is in use,
-stop the conflicting service or set `WEBDEOB_PORT` before starting. Runtime
-recording works on the default port. To stop WebDeOb, run `docker compose down`.
+Open [WebDeOb](http://localhost:8080). This starts WebDeOb and stores captures
+in the `captures` named volume. If port 8080 is in use, set `WEBDEOB_PORT`
+or stop the conflicting service. Runtime recording uses the default port.
+To build locally from the included source, run `docker compose up --build -d`
+with `compose.yaml`. Use the same Compose file when stopping the stack.
 
 ## Internal apps
 
@@ -26,7 +30,8 @@ approved subnets work without per-host entries. For a narrower scope or a
 host outside those subnets, `WEBDEOB_INTERNAL_HOSTS` still accepts exact DNS
 names or `hostname:port` entries.
 
-Run `docker compose up -d --build` after editing the file. Docker must be
+Run `docker compose -f compose.pull.yaml up -d` after editing the file if using
+prebuilt images, or `docker compose up -d --build` for a source build. Docker must be
 able to resolve and reach those DNS names. If Docker uses different DNS,
 configure the company resolver under Compose `dns` or map individual names
 with `extra_hosts` on the `webdeob` service. Chrome needs its own access to
@@ -75,11 +80,14 @@ recording after loading or updating the extension to collect previews.
 ## MCP reports
 
 The optional stdio MCP server reads saved captures from the dashboard. Start
-WebDeOb, then build the MCP image once.
+WebDeOb and pull the MCP image.
 
 ```sh
-docker compose --profile mcp build mcp
+docker compose -f compose.pull.yaml --profile mcp pull mcp
 ```
+
+For a local build, use `docker compose --profile mcp build mcp` and configure
+your client with `compose.yaml` instead.
 
 Configure your MCP client with command `docker` and these arguments. Replace
 the Compose path with the absolute path to this extracted folder.
@@ -89,7 +97,7 @@ the Compose path with the absolute path to this extracted folder.
   "mcpServers": {
     "webdeob": {
       "command": "docker",
-      "args": ["compose", "-f", "/absolute/path/WebDeOb/compose.yaml", "run", "--rm", "-T", "mcp"]
+      "args": ["compose", "-f", "/absolute/path/WebDeOb/compose.pull.yaml", "run", "--rm", "-T", "mcp"]
     }
   }
 }

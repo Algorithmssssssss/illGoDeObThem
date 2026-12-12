@@ -64,58 +64,73 @@ explicitly authorized to test — see [Responsible use](#responsible-use).
 
 ## WebDeOb
 
-To share a WebDeOb-only Docker setup, run
-`python3 scripts/package_webdeob.py /path/to/WebDeOb.zip`. The archive contains
-a standalone Compose app, source, setup instructions, and the Chrome recorder.
-The repository's main Compose setup continues to include all three tools.
+Select **WebDeOb** in the full stack's top switcher, or use the standalone
+Docker Compose package when you only need web captures.
 
-Select **WebDeOb** in the top switcher and enter an HTTP or HTTPS URL for a
-site you own or are authorized to review. For internal sites, set
-`WEBDEOB_INTERNAL_NETWORKS=10.24.0.0/16,192.168.30.0/24` with your approved
-app subnets in the Compose `.env` and recreate the API container. DNS names
-in those subnets work without per-host entries. `WEBDEOB_INTERNAL_HOSTS`
-remains available for exact-host exceptions. Docker must resolve and reach
-the private DNS names. The capture saves the starting HTML,
-linked same-origin pages, and JavaScript and CSS referenced by those
-pages, including module preloads and literal imports. The Chrome recorder can
-add browser-loaded static assets to a fresh capture. **Capture Browser Sources**
-starts with Chrome only. It saves the initial page's served files and source-map
-originals when their contents are available, and offers a **Download source ZIP**
-button. **Start recording** opens an interactive Chrome tab. Return to
-WebDeOb and click **Stop recording** to save later sources and API requests.
-A session covers same-origin navigation for up to 10 minutes. **API Endpoints** lists references found in saved HTML and JavaScript
-with the destination server, method when identifiable, and a link to the
-source line. **Environment & Secrets** flags common Angular environment
-settings and potential hardcoded credentials in the saved HTML and scripts.
-The crawler also saves directly linked same-origin environment JSON with
-detected credential values masked. These
-references come from static inspection. Captures skip
-authentication, browser execution, and cross-origin resources. Each run is
-limited to 30 requests and 10 MiB initially. JavaScript files can be up to
-5 MiB each. A recorder pass can add up to 30 requests and 10 MiB.
+### Publish and share the standalone images
 
-For automatic **Runtime Requests**, load the included `webdeob-recorder`
-Chrome extension once. In Chrome, open Extensions → Manage Extensions,
-enable **Developer mode**, choose **Load unpacked**, and select that folder.
-Refresh WebDeOb at `http://localhost:8080` or `http://127.0.0.1:8080`.
-Submitting a URL then records API requests from a temporary browser tab and
-saves the page, script and line when Chrome provides them. The recorder
-observes the initial load plus six seconds, up to eighteen seconds total.
-It does not click through the site. Chrome may display a debugging banner
-while the recording runs.
+The root [publishing script](build-and-push.sh) builds for Linux amd64 and
+arm64 by default. Running it without service names publishes the full suite
+and the two standalone images. To publish only WebDeOb and its optional MCP
+server, sign in to Docker Hub and use the namespace and tag you want to share.
 
-To attach a recording of a longer or interactive session, open
-DevTools → Network, enable **Preserve log** if you will navigate, reload the
-page, and use the app. Export a sanitized HAR and import it under **Runtime
-Requests**. WebDeOb stores the request method, URL path, status and available
-page and initiator metadata. Parsing runs in the dashboard browser. Click a runtime request to inspect request and
-response headers, status, and recorded sizes. Headers retain their names and
-only allowlisted media types or numeric lengths as values. JSON previews
-show structure. Text, numeric values, and sensitive fields are masked in the
-browser and checked again on the server. Query values and raw bodies are
-omitted. The server receives sanitized metadata and previews. Each import
-replaces the previously saved recording for that capture.
+```sh
+docker login
+DOCKER_NS=your-dockerhub-namespace TAG=v1.6 ./build-and-push.sh webdeob webdeob-mcp
+python3 scripts/package_webdeob.py /path/to/WebDeOb.zip
+```
 
+This publishes `iosdeob-webdeob` and `iosdeob-webdeob-mcp` under the chosen
+namespace. The ZIP includes the pull-only Compose file, the Chrome recorder,
+and instructions for building from source if needed.
+
+### Run the standalone package
+
+Extract `WebDeOb.zip` and open a terminal in the `WebDeOb` folder. Copy
+`.env.example` to `.env` and set `DOCKER_NS` and `TAG` to the values used
+for publishing. If the repositories are private, sign in to Docker Hub.
+Then pull and start the dashboard.
+
+```sh
+docker compose -f compose.pull.yaml pull
+docker compose -f compose.pull.yaml up -d
+```
+
+Open [WebDeOb](http://localhost:8080). Saved captures stay in the Compose
+`captures` volume. If you want MCP, pull its optional image and follow the
+[standalone MCP setup](webdeob-standalone/README.md#mcp-reports).
+
+```sh
+docker compose -f compose.pull.yaml --profile mcp pull mcp
+```
+
+### Capture and inspect a web app
+
+Enter an HTTP or HTTPS URL for a site you own or are authorized to review.
+For internal apps, set `WEBDEOB_INTERNAL_NETWORKS` to your approved private
+subnets in `.env` and recreate the service. `WEBDEOB_INTERNAL_HOSTS` accepts
+exact-host exceptions. Docker must resolve and reach those DNS names.
+
+- **Capture source** saves the starting HTML, linked same-origin pages, and
+  referenced JavaScript and CSS, including module preloads and literal
+  imports. It can also save directly linked environment JSON.
+- **Capture Browser Sources** saves static files from Chrome's initial page
+  load, including later-loaded bundles, styles, images, and fonts. Use
+  **Source files → Download source ZIP** to export them.
+- **Start recording** opens the site in Chrome. Click through the app, then
+  return to the dashboard and choose **Stop recording**. A session covers
+  same-origin navigation for up to 10 minutes.
+
+For browser capture, open `chrome://extensions`, enable **Developer mode**,
+and use **Load unpacked** to select the included `webdeob-recorder` folder.
+Reload that extension after an update. Use the dashboard at
+`http://localhost:8080` or `http://127.0.0.1:8080` for recording.
+
+**API Endpoints** lists static references with their destination and source
+line. **Environment & Secrets** flags possible hardcoded credentials and
+masks their values in the findings list. **Runtime Requests** shows observed
+calls, their destination and initiator, and masked request and response
+details. You can also import a sanitized HAR.
 
 ### WebDeOb MCP reports
 
