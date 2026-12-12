@@ -17,8 +17,9 @@ export default function UploadForm<T>({
   const [dragOver, setDragOver] = useState(false);
 
   async function handleFile(file: File) {
-    if (!file.name.toLowerCase().endsWith(accept)) {
-      setError(`Only ${accept} files are accepted`);
+    const extensions = accept.split(",").map(ext => ext.trim().toLowerCase());
+    if (!extensions.some(ext => file.name.toLowerCase().endsWith(ext))) {
+      setError(`Only ${extensions.join(" or ")} files are accepted`);
       return;
     }
     setError(null);

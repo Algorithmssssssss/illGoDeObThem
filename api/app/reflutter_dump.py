@@ -12,6 +12,10 @@ instead of silently dropping data.
 
 import re
 
+from fastapi import HTTPException, UploadFile
+
+MAX_DUMP_BYTES = 64 * 1024 * 1024
+
 _OFFSET_RE = re.compile(r"0x[0-9a-fA-F]+")
 _EXTENDS_RE = re.compile(r"\bextends\b\s*'?([^'{}\n]+?)'?\s*(?:[{]|$)", re.IGNORECASE)
 
@@ -143,3 +147,19 @@ def parse_dump_dart(text: str) -> dict:
         },
         "unparsed_sample": unparsed_sample,
     }
+
+
+async def read_flutter_names(file: UploadFile) -> dict[int, str]:
+    raw = await file.read(MAX_DUMP_BYTES + 1)
+    if len(raw) > MAX_DUMP_BYTES:
+        raise HTTPException(413, "dump.dart exceeds the maximum allowed size")
+    parsed = parse_dump_dart(raw.decode("utf-8", errors="replace"))
+    names = {}
+    for library in parsed["libraries"]:
+        for cls in library["classes"]:
+            for fn in cls["functions"]:
+                offset = fn.get("offset")
+                if offset and len(offset) <= 18:
+                    name = f"{library['name']}::{cls['name']}.{fn['name']}"
+                    names.setdefault(int(offset, 16), name)
+    return names

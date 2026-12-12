@@ -11,7 +11,8 @@ from .callerscan import find_callers
 MAX_CALLERS = 200
 
 
-def disassemble_function(binary_path: str, address: int, whole_binary_data: bytes) -> dict:
+def disassemble_function(binary_path: str, address: int, whole_binary_data: bytes, *,
+                         callers: list[int] | None = None) -> dict:
     r2 = r2pipe.open(binary_path, ["-2", "-e", "bin.cache=true", "-e", "scr.color=0"])
     decompiled_code = None
     decompile_error = None
@@ -45,7 +46,7 @@ def disassemble_function(binary_path: str, address: int, whole_binary_data: byte
         if op.get("type") == "call" and op.get("jump"):
             calls_out.append({"address": op.get("addr"), "target": op.get("jump")})
 
-    callers_in = find_callers(whole_binary_data, 0, address)[:MAX_CALLERS]
+    callers_in = callers if callers is not None else find_callers(whole_binary_data, 0, address)[:MAX_CALLERS]
 
     return {
         "address": address,

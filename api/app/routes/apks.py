@@ -33,12 +33,13 @@ CHUNK_SIZE = 1024 * 1024
 
 @router.post("/upload", response_model=APKOut)
 async def upload_apk(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    if not file.filename.lower().endswith(".apk"):
-        raise HTTPException(400, "Only .apk files are accepted")
+    extension = os.path.splitext(file.filename or "")[1].lower()
+    if extension not in {".apk", ".aab"}:
+        raise HTTPException(400, "Only .apk or .aab files are accepted")
 
     os.makedirs(settings.uploads_dir, exist_ok=True)
     apk_id = uuid.uuid4().hex
-    storage_path = os.path.join(settings.uploads_dir, f"{apk_id}.apk")
+    storage_path = os.path.join(settings.uploads_dir, f"{apk_id}{extension}")
 
     sha256 = hashlib.sha256()
     size = 0
@@ -50,6 +51,13 @@ async def upload_apk(file: UploadFile = File(...), db: Session = Depends(get_db)
                     raise HTTPException(413, "File exceeds maximum allowed size")
                 sha256.update(chunk)
                 out.write(chunk)
+        if extension == ".aab":
+            try:
+                with zipfile.ZipFile(storage_path) as bundle:
+                    bundle.getinfo("BundleConfig.pb")
+                    bundle.getinfo("base/manifest/AndroidManifest.xml")
+            except (zipfile.BadZipFile, KeyError) as exc:
+                raise HTTPException(400, "Invalid Android App Bundle") from exc
     except HTTPException:
         if os.path.exists(storage_path):
             os.remove(storage_path)
@@ -163,11 +171,33 @@ def get_manifest(apk_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{apk_id}/classes", response_model=DexClassesResponse)
-def get_classes(apk_id: str, db: Session = Depends(get_db)):
+def get_classes(
+    apk_id: str,
+    query: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
     apk = db.get(APK, apk_id)
     if not apk:
         raise HTTPException(404, "APK not found")
-    records = db.query(DexClass).filter(DexClass.apk_id == apk_id).order_by(DexClass.name).all()
+
+    # The web UI asks for the whole list (no query/limit); MCP and other API
+    # clients can filter + page server-side, which matters a lot here because a
+    # big multidex APK can hold tens of thousands of classes (tens of MB of
+    # JSON) and fetching all of it just to search one name is wasteful.
+    q = db.query(DexClass).filter(DexClass.apk_id == apk_id)
+    if query:
+        q = q.filter(DexClass.name.ilike(f"%{query}%"))
+    total = q.count()
+
+    q = q.order_by(DexClass.name)
+    if offset:
+        q = q.offset(offset)
+    if limit is not None:
+        q = q.limit(max(1, min(limit, 300)))
+
+    records = q.all()
     classes = [
         DexClassOut(
             name=r.name,
@@ -178,7 +208,33 @@ def get_classes(apk_id: str, db: Session = Depends(get_db)):
         for r in records
     ]
     warnings = json.loads(apk.warnings_json) if apk.warnings_json else []
-    return DexClassesResponse(classes=classes, warnings=warnings)
+    return DexClassesResponse(
+        classes=classes,
+        warnings=warnings,
+        total_matches=total,
+        returned_count=len(classes),
+        truncated=len(classes) < total,
+    )
+
+
+@router.get("/{apk_id}/classes/{class_name}", response_model=DexClassOut)
+def get_class(apk_id: str, class_name: str, db: Session = Depends(get_db)):
+    apk = db.get(APK, apk_id)
+    if not apk:
+        raise HTTPException(404, "APK not found")
+    record = (
+        db.query(DexClass)
+        .filter(DexClass.apk_id == apk_id, DexClass.name == class_name)
+        .first()
+    )
+    if not record:
+        raise HTTPException(404, "Class not found")
+    return DexClassOut(
+        name=record.name,
+        superclass=record.superclass,
+        access_flags=record.access_flags,
+        **json.loads(record.data_json),
+    )
 
 
 @router.post("/{apk_id}/classes/{class_name}/decompile", response_model=ClassSourceRequestResult)

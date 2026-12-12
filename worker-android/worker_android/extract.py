@@ -1,3 +1,4 @@
+import gc
 import logging
 import mimetypes
 import os
@@ -5,6 +6,8 @@ import shutil
 import tempfile
 import zipfile
 from typing import Callable
+
+from .bundle import dex_members, parse_bundle_manifest
 
 EXTRACT_ROOT = os.environ.get("EXTRACT_DIR", "/work")
 
@@ -109,101 +112,126 @@ def _parse_manifest(apk) -> dict:
     }
 
 
-def _parse_methods(class_analysis) -> list[dict]:
-    methods = []
-    for ma in class_analysis.get_methods():
-        methods.append(
-            {
-                "name": ma.name,
-                "descriptor": ma.descriptor,
-                "access_flags": ma.access,
-            }
-        )
-    return methods
+def _parse_dex_classes(dex) -> tuple[list[dict], int]:
+    """Read class/method/field metadata straight from a DEX.
 
-
-def _parse_fields(class_analysis) -> list[dict]:
-    fields = []
-    for fa in class_analysis.get_fields():
-        ef = fa.get_field()
-        fields.append(
-            {
-                "name": ef.get_name(),
-                "descriptor": ef.get_descriptor(),
-                "access_flags": ef.get_access_flags_string(),
-            }
-        )
-    return fields
-
-
-def _parse_classes(dx) -> dict:
-    warnings: list[str] = []
+    Deliberately avoids androguard's ``Analysis`` layer: that eagerly builds a
+    ``MethodAnalysis`` (decoded instructions + basic blocks) for every method
+    and cross-references them, which costs multiple GB on a large multidex APK.
+    Everything the UI needs is already on the DEX class/field/method items.
+    """
     classes: list[dict] = []
     unresolved = 0
 
-    internal = list(dx.get_internal_classes())
-
-    for ca in internal:
+    for class_def in dex.get_classes():
         try:
-            vm_class = ca.get_vm_class()
-            interfaces = [_dotted_class_name(i) for i in (ca.implements or [])]
+            interfaces = [_dotted_class_name(i) for i in (class_def.get_interfaces() or [])]
+            methods = [
+                {
+                    "name": method.get_name(),
+                    "descriptor": method.get_descriptor(),
+                    "access_flags": method.get_access_flags_string(),
+                }
+                for method in class_def.get_methods()
+            ]
+            fields = [
+                {
+                    "name": field.get_name(),
+                    "descriptor": field.get_descriptor(),
+                    "access_flags": field.get_access_flags_string(),
+                }
+                for field in class_def.get_fields()
+            ]
             classes.append(
                 {
-                    "name": _dotted_class_name(ca.name),
-                    "superclass": _dotted_class_name(ca.extends) if ca.extends else None,
+                    "name": _dotted_class_name(class_def.get_name()),
+                    "superclass": (
+                        _dotted_class_name(class_def.get_superclassname())
+                        if class_def.get_superclassname()
+                        else None
+                    ),
                     "interfaces": interfaces,
-                    "access_flags": vm_class.get_access_flags_string() if vm_class else None,
-                    "methods": _parse_methods(ca),
-                    "fields": _parse_fields(ca),
+                    "access_flags": class_def.get_access_flags_string(),
+                    "methods": methods,
+                    "fields": fields,
                 }
             )
         except Exception:
             unresolved += 1
 
-    if unresolved:
-        warnings.append(f"{unresolved} of {len(internal)} classes could not be fully parsed.")
-
-    classes.sort(key=lambda c: c["name"].lower())
-    return {"classes": classes, "warnings": warnings}
+    return classes, unresolved
 
 
 def analyze(apk_id: str, storage_path: str, progress: ProgressFn) -> dict:
-    progress(5, "Extracting APK", "extract")
+    is_bundle = storage_path.lower().endswith(".aab")
+    progress(5, "Extracting AAB" if is_bundle else "Extracting APK", "extract")
     os.makedirs(EXTRACT_ROOT, exist_ok=True)
     work_dir = tempfile.mkdtemp(prefix="apk_", dir=EXTRACT_ROOT)
     try:
         with zipfile.ZipFile(storage_path) as zf:
             _safe_extract(zf, work_dir)
+            if is_bundle:
+                members = dex_members(zf)
+            else:
+                members = sorted(name for name in os.listdir(work_dir) if _is_dex_file(name))
 
         progress(25, "Building file tree", "extract")
         nodes = _build_file_tree(work_dir)
 
         manifest_warnings: list[str] = []
         manifest: dict = {}
-        classes_result = {"classes": [], "warnings": []}
+        classes: list[dict] = []
 
+        progress(45, "Parsing AndroidManifest.xml", "extract")
         try:
-            # androguard.misc.AnalyzeAPK does the full parse + cross-reference
-            # pass in one call and hands back the same APK object get_package()
-            # etc. read from, so the manifest and class-list phases below both
-            # reuse it rather than re-parsing the APK twice.
-            from androguard.misc import AnalyzeAPK
+            if is_bundle:
+                manifest = parse_bundle_manifest(storage_path, len(members))
+            else:
+                # Avoid AnalyzeAPK's memory-intensive whole-program cross references.
+                from androguard.core.apk import APK
 
-            progress(45, "Parsing AndroidManifest.xml", "extract")
-            apk, _dex_list, dx = AnalyzeAPK(storage_path)
-            manifest = _parse_manifest(apk)
-
-            progress(70, "Parsing DEX class list", "extract")
-            classes_result = _parse_classes(dx)
+                manifest = _parse_manifest(APK(storage_path))
         except Exception as exc:
-            manifest_warnings.append(f"Manifest/DEX parsing failed: {exc}")
+            manifest_warnings.append(f"Manifest parsing failed: {exc}")
+
+        progress(65, "Parsing DEX class list", "extract")
+        resolved = 0
+        unresolved = 0
+        try:
+            from androguard.core.dex import DEX
+
+            for member in members:
+                dex_path = os.path.join(work_dir, member)
+                if not os.path.isfile(dex_path):
+                    continue
+                with open(dex_path, "rb") as dex_file:
+                    dex = DEX(dex_file.read())
+                try:
+                    dex_classes, dex_unresolved = _parse_dex_classes(dex)
+                finally:
+                    # Drop each DEX before opening the next so peak memory stays
+                    # at roughly one DEX plus the JSON-ready class list.
+                    del dex
+                resolved += len(dex_classes)
+                unresolved += dex_unresolved
+                classes.extend(dex_classes)
+                gc.collect()
+        except Exception as exc:
+            manifest_warnings.append(f"DEX parsing failed: {exc}")
+
+        if unresolved:
+            manifest_warnings.append(
+                f"{unresolved} of {resolved + unresolved} classes could not be fully parsed."
+            )
+
+        classes.sort(key=lambda c: c["name"].lower())
 
         progress(90, "Finalizing", "extract")
         return {
             "file_tree": nodes,
             "manifest": manifest,
-            "classes": classes_result["classes"],
-            "warnings": classes_result["warnings"] + manifest_warnings,
+            "classes": classes,
+            "warnings": manifest_warnings,
         }
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

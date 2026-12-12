@@ -1,3 +1,5 @@
+import type { Platform } from "./PlatformSwitch";
+
 export type AppView = "workbench" | "compare" | "dynamic" | "reflutter" | "docs";
 
 const IOS_SECTIONS: { id: AppView; icon: string; label: string }[] = [
@@ -20,9 +22,10 @@ export default function NavRail({
 }: {
   view: AppView;
   onChange: (v: AppView) => void;
-  platform: "ios" | "android";
+  platform: Platform;
 }) {
-  const sections = platform === "android" ? ANDROID_SECTIONS : IOS_SECTIONS;
+  const sections = platform === "web" ? IOS_SECTIONS.slice(0, 1)
+    : platform === "android" ? ANDROID_SECTIONS : IOS_SECTIONS;
 
   return (
     <nav className="rail">

@@ -48,6 +48,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Static Dart AOT snapshot reader. Pin each release asset and keep its MIT license.
+ARG DAE_VERSION=0.1.17
+RUN python - <<'PYTHON'
+import hashlib
+import os
+import platform
+from pathlib import Path
+from urllib.request import urlopen
+
+arch, digest = {
+    "aarch64": ("arm64", "2dcb6da98bae489b81ed378000b6840924aac4177aa11568668deaf08ee9eaaa"),
+    "x86_64": ("x64", "47253768c5be76d5dbf37d4c65e0898f38e349e7f105a086d0e62475099b5978"),
+}[platform.machine()]
+version = os.environ["DAE_VERSION"]
+for url, target, checksum in [
+    (f"https://github.com/ejfkdev/dae/releases/download/v{version}/dae-Linux-{arch}",
+     "/usr/local/bin/dae", digest),
+    (f"https://raw.githubusercontent.com/ejfkdev/dae/v{version}/LICENSE",
+     "/usr/local/share/doc/dae/LICENSE", "5b911b1bf538503387f721adb89610940b1910f457a41e4aa810738a9cf633da"),
+]:
+    with urlopen(url, timeout=90) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError(f"Checksum mismatch for {target}")
+    path = Path(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+Path("/usr/local/bin/dae").chmod(0o755)
+PYTHON
+
 COPY worker ./worker
 
 CMD ["celery", "-A", "worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]

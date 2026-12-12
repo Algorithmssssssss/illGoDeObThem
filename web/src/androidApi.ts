@@ -235,3 +235,22 @@ export async function compareApkScans(aId: string, bId: string): Promise<ApkComp
 }
 
 export type { FileDiff, FileEntry, FileChanged, FilePreview };
+
+export async function androidFlutter<T>(
+  apkId: string, member: string, address: number | null, signal: AbortSignal, retry = false,
+): Promise<T> {
+  while (!signal.aborted) {
+    const response = await fetch(`${API_BASE}/apks/${apkId}/flutter`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ member, address, retry }),
+      signal,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Flutter analysis failed");
+    if (!data.pending) return data.result;
+    retry = false;
+    await new Promise(resolve => setTimeout(resolve, 800));
+  }
+  throw new DOMException("Cancelled", "AbortError");
+}

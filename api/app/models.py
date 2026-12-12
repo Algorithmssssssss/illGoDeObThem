@@ -80,6 +80,9 @@ class SymbolEntry(Base):
     ipa_id = Column(String, ForeignKey("ipas.id"), nullable=False)
     name = Column(String, nullable=False)
     address = Column(BigInteger, nullable=False)
+    source = Column(String, nullable=True)
+    imported_name = Column(String, nullable=True)
+    aliases_json = Column(Text, nullable=True)
     size = Column(Integer, nullable=True)  # bytes of code, up to the next function start
 
 
@@ -157,7 +160,21 @@ class APK(Base):
     manifest = relationship("ManifestRecord", back_populates="apk", cascade="all, delete-orphan")
     jobs = relationship("AndroidJob", back_populates="apk", cascade="all, delete-orphan")
     dex_classes = relationship("DexClass", cascade="all, delete-orphan")
+    flutter_results = relationship("AndroidFlutterResult", cascade="all, delete-orphan")
     decompiled_sources = relationship("DecompiledSource", cascade="all, delete-orphan")
+
+
+class AndroidFlutterResult(Base):
+    __tablename__ = "android_flutter_results"
+
+    apk_id = Column(String, ForeignKey("apks.id"), primary_key=True)
+    member = Column(String, primary_key=True)
+    address = Column(BigInteger, primary_key=True)  # -1 identifies the library index
+    names_version = Column(Integer, nullable=True)
+    job_id = Column(String, unique=True, nullable=False, default=gen_id)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    data_json = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
 
 
 class ApkFileTreeNode(Base):
@@ -248,6 +265,8 @@ class ReflutterJob(Base):
     input_path = Column(String, nullable=False)  # the uploaded .ipa/.apk we patch
     mode = Column(String, nullable=False)  # "traffic" | "snapshot"
     proxy_ip = Column(String, nullable=True)  # Burp IP[:port], only for mode="traffic"
+    sign_requested = Column(Boolean, default=False)  # user asked to debug-sign (Android only)
+    signed = Column(Boolean, default=False)  # whether the delivered artifact is actually signed
     celery_task_id = Column(String, nullable=True)
     status = Column(String, default="queued")  # queued, running, done, failed
     progress_pct = Column(Integer, default=0)

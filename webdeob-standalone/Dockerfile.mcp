@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+WORKDIR /mcp
+ENV PYTHONUNBUFFERED=1
+COPY mcp/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY mcp/server.py mcp/webdeob_tools.py ./
+CMD ["python", "server.py"]

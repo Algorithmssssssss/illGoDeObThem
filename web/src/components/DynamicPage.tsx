@@ -1,3 +1,4 @@
+import Divider from "./Divider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CodeshareResolveResult,
@@ -659,6 +660,7 @@ export default function DynamicPage({ ipas }: { ipas: IPA[] }) {
         )}
       </div>
 
+      <Divider kind="config" />
       <div className="dynamic-results-panel">
         {!selectedIpaId && (
           <div className="empty-state">

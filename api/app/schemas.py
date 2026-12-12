@@ -82,10 +82,11 @@ class FilePreviewOut(BaseModel):
 
 
 class FunctionOut(BaseModel):
+    aliases: list[str] = []
     address: int
     size: Optional[int] = None  # bytes of code, up to the next function start
     name: str
-    source: str  # "objc_method" | "symbol"
+    source: str  # "objc_method" | "symbol" | "flutter"
     class_name: Optional[str] = None
     is_class_method: Optional[bool] = None
 
@@ -118,6 +119,8 @@ class DisasmOut(BaseModel):
     callers_in: list[CallerOut] = []
     decompiled_code: Optional[str] = None
     decompile_error: Optional[str] = None
+    dart_code: Optional[str] = None
+    dart_error: Optional[str] = None
 
 
 class DisasmRequestResult(BaseModel):
@@ -382,6 +385,11 @@ class DexClassOut(BaseModel):
 class DexClassesResponse(BaseModel):
     classes: list[DexClassOut]
     warnings: list[str] = []
+    # Set when the caller searched/paginated via the classes endpoint. Omitted
+    # (None) for the unfiltered "give me everything" call the web UI makes.
+    total_matches: Optional[int] = None
+    returned_count: Optional[int] = None
+    truncated: bool = False
 
 
 class ClassSourceOut(BaseModel):
@@ -460,6 +468,8 @@ class ReflutterJobOut(BaseModel):
     size_bytes: int
     mode: str
     proxy_ip: Optional[str] = None
+    sign_requested: bool = False
+    signed: bool = False
     status: str
     progress_pct: int
     message: Optional[str] = None
@@ -491,6 +501,7 @@ class ReflutterCompletePayload(BaseModel):
     snapshot_hash: Optional[str] = None
     artifact_path: Optional[str] = None
     artifact_filename: Optional[str] = None
+    signed: bool = False
 
 
 class DumpDartSummaryOut(BaseModel):

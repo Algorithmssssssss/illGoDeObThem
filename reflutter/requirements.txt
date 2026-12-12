@@ -1,4 +1,8 @@
 celery[redis]==5.4.0
+# Pin kombu to the release matched with celery 5.4.0; newer kombu's Redis
+# transport imports `packaging` (not pulled by celery[redis]) and kombu 5.7
+# requires redis-py >=6.1 while celery 5.4 pins redis <6.
+kombu==5.4.0
 requests==2.32.3
 # reFlutter is intentionally unpinned: each release adds support for newer
 # Flutter engine snapshots and pulls the matching pre-patched engine from its

@@ -1,3 +1,4 @@
+import Divider from "./Divider";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   DisasmResult,
@@ -362,6 +363,7 @@ export default function WorkbenchPage({
           {ipas.length === 0 && <div className="empty-hint small">No scans yet.</div>}
         </div>
       </aside>
+      <Divider kind="scan" />
 
       <div className="content">
         {!selectedIpaId && (
@@ -422,6 +424,7 @@ export default function WorkbenchPage({
                   <div className="panel-heading">Bundle contents</div>
                   <FileTree nodes={tree} onSelect={setSelectedNode} selectedPath={selectedNode?.path ?? null} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {!selectedNode && infoPlist && <PlistViewer title="Info.plist" data={infoPlist.parsed} />}
                   {!selectedNode && !infoPlist && (
@@ -475,6 +478,7 @@ export default function WorkbenchPage({
                 <div className="panel tree-panel">
                   <ClassBrowser classes={classes} selected={selectedClass?.name ?? null} onSelect={setSelectedClass} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {classWarnings.length > 0 && (
                     <div className="notice">{classWarnings.join(" ")}</div>
@@ -499,11 +503,15 @@ export default function WorkbenchPage({
               <div className="workspace">
                 <div className="panel tree-panel">
                   <FunctionBrowser
+                    key={selectedIpaId}
+                    scanId={selectedIpaId}
+                    onImported={setFunctions}
                     functions={functions}
                     selectedAddress={selectedFunctionAddress}
                     onSelect={(fn) => setSelectedFunctionAddress(fn.address)}
                   />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {selectedFunctionAddress == null && (
                     <div className="empty-state">
@@ -523,7 +531,7 @@ export default function WorkbenchPage({
                   )}
                   {disasmError && <div className="error-text">{disasmError}</div>}
                   {disasmResult && !disasmLoading && (
-                    <DisassemblyView result={disasmResult} onJumpTo={jumpToAddress} />
+                    <DisassemblyView key={disasmResult.address} result={disasmResult} onJumpTo={jumpToAddress} />
                   )}
                 </div>
               </div>

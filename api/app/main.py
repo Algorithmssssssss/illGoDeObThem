@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import init_db
-from .routes import ipas, jobs, compare, dynamic, codeshare, apks, android_jobs, reflutter
+from .routes import ipas, jobs, compare, dynamic, codeshare, apks, android_jobs, android_flutter, reflutter, webdeob
 
 app = FastAPI(title="iOSDeOb")
 
@@ -20,7 +20,9 @@ app.include_router(dynamic.router)
 app.include_router(codeshare.router)
 app.include_router(apks.router)
 app.include_router(android_jobs.router)
+app.include_router(android_flutter.router)
 app.include_router(reflutter.router)
+app.include_router(webdeob.router)
 
 
 @app.on_event("startup")

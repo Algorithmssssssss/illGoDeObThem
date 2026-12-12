@@ -92,6 +92,8 @@ class ObjCClassIn(BaseModel):
 
 
 class SymbolIn(BaseModel):
+    aliases: list[str] = []
+    source: str = "symbol"
     name: str
     address: int
     size: int | None = None
@@ -130,6 +132,8 @@ class DisasmResultIn(BaseModel):
     callers_in: list[int] = []
     decompiled_code: str | None = None
     decompile_error: str | None = None
+    dart_code: str | None = None
+    dart_error: str | None = None
 
 
 class DisasmCompletePayload(BaseModel):
@@ -149,7 +153,7 @@ def _build_address_name_index(db: Session, ipa_id: str) -> dict[int, str]:
             if m.get("address") is not None:
                 index[m["address"]] = f"+[{row.name} {m['selector']}]"
     for s in db.query(SymbolEntry).filter(SymbolEntry.ipa_id == ipa_id).all():
-        index.setdefault(s.address, s.name)
+        index.setdefault(s.address, s.imported_name or s.name)
     return index
 
 
@@ -189,6 +193,9 @@ async def internal_job_complete(job_id: str, payload: CompletePayload, db: Sessi
         db.query(FileTreeNode).filter(FileTreeNode.ipa_id == job.ipa_id).delete()
         db.query(PlistRecord).filter(PlistRecord.ipa_id == job.ipa_id).delete()
         db.query(ObjCClass).filter(ObjCClass.ipa_id == job.ipa_id).delete()
+        imported = dict(db.query(SymbolEntry.address, SymbolEntry.imported_name).filter(
+            SymbolEntry.ipa_id == job.ipa_id, SymbolEntry.imported_name.isnot(None)
+        ).all())
         db.query(SymbolEntry).filter(SymbolEntry.ipa_id == job.ipa_id).delete()
         db.query(DisasmResult).filter(DisasmResult.ipa_id == job.ipa_id).delete()
 
@@ -227,8 +234,15 @@ async def internal_job_complete(job_id: str, payload: CompletePayload, db: Sessi
                 }),
             ))
 
-        for sym in payload.symbols:
-            db.add(SymbolEntry(ipa_id=job.ipa_id, name=sym.name, address=sym.address, size=sym.size))
+        db.bulk_insert_mappings(SymbolEntry, [
+            {
+                "ipa_id": job.ipa_id, "name": sym.name, "address": sym.address,
+                "size": sym.size, "source": sym.source,
+                "aliases_json": json.dumps(sym.aliases) if sym.aliases else None,
+                "imported_name": imported.get(sym.address) if sym.source == "flutter" else None,
+            }
+            for sym in payload.symbols
+        ])
 
         job.status = "done"
         job.progress_pct = 100
@@ -275,7 +289,7 @@ async def internal_disasm_complete(job_id: str, payload: DisasmCompletePayload, 
 
         data = {
             "address": result.address,
-            "name": result.name,
+            "name": name_index.get(result.address, result.name),
             "size": result.size,
             "signature": result.signature,
             "ops": [op.model_dump() for op in result.ops],
@@ -284,6 +298,8 @@ async def internal_disasm_complete(job_id: str, payload: DisasmCompletePayload, 
             "decompiled_code": result.decompiled_code,
             "decompile_error": result.decompile_error,
         }
+        if result.dart_code is not None or result.dart_error is not None:
+            data.update(dart_code=result.dart_code, dart_error=result.dart_error)
 
         db.query(DisasmResult).filter(
             DisasmResult.ipa_id == job.ipa_id, DisasmResult.address == result.address

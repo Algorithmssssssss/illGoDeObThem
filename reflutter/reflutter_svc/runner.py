@@ -88,3 +88,37 @@ def summarize_failure(result: dict) -> str:
         tail = [ln for ln in log.splitlines() if ln.strip()][-12:]
         return "reFlutter did not produce a patched build:\n" + "\n".join(tail)
     return f"reFlutter failed (exit code {result.get('returncode')})."
+
+
+# uber-apk-signer appends this to the input name, e.g.
+# app-release.RE.apk -> app-release.RE-aligned-debugSigned.apk
+_SIGNED_GLOB = "*-aligned-*Signed.apk"
+UBER_APK_SIGNER_JAR = os.environ.get("UBER_APK_SIGNER_JAR", "/opt/uber-apk-signer.jar")
+
+
+def sign_apk(apk_path: str, work_dir: str, timeout: int = 300) -> dict:
+    """Debug-sign (and zipalign) an APK with uber-apk-signer's built-in debug
+    keystore, so it installs on a device without any further signing step.
+
+    Returns ``{returncode, output_log, signed_path}`` where ``signed_path`` is
+    the signed APK (or ``None`` if the tool didn't produce one).
+    """
+    proc = subprocess.run(
+        ["java", "-jar", UBER_APK_SIGNER_JAR, "--apks", apk_path, "--out", work_dir],
+        capture_output=True,
+        text=True,
+        cwd=work_dir,
+        timeout=timeout,
+    )
+    output_log = (proc.stdout or "")
+    if proc.stderr:
+        output_log += ("\n" if output_log else "") + proc.stderr
+
+    signed = glob.glob(os.path.join(work_dir, _SIGNED_GLOB))
+    signed = [s for s in signed if os.path.isfile(s)]
+    signed.sort(key=os.path.getmtime, reverse=True)
+    return {
+        "returncode": proc.returncode,
+        "output_log": output_log,
+        "signed_path": signed[0] if signed else None,
+    }

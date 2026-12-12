@@ -2,7 +2,14 @@
 volume, so on-demand disassembly requests don't need to re-open/re-unzip the
 whole IPA (which can be 100s of MB) for every function a user clicks."""
 
+import mmap
 import os
+import shutil
+import tempfile
+from contextlib import contextmanager
+from typing import BinaryIO
+
+from .machoinfo import find_preferred_slice
 
 BINARIES_DIR = os.environ.get("BINARIES_DIR", "/binaries")
 
@@ -11,10 +18,25 @@ def cache_path(ipa_id: str) -> str:
     return os.path.join(BINARIES_DIR, f"{ipa_id}.bin")
 
 
-def save_binary_slice(ipa_id: str, sliced_data: bytes) -> None:
+@contextmanager
+def mapped_binary(ipa_id: str, source: BinaryIO):
+    """Stream the executable into the cache volume and publish only a complete slice."""
     os.makedirs(BINARIES_DIR, exist_ok=True)
-    with open(cache_path(ipa_id), "wb") as f:
-        f.write(sliced_data)
+    with tempfile.TemporaryDirectory(dir=BINARIES_DIR) as staging:
+        path = os.path.join(staging, "binary")
+        with open(path, "w+b") as output:
+            shutil.copyfileobj(source, output, length=1024 * 1024)
+            output.flush()
+            with mmap.mmap(output.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                offset, size = find_preferred_slice(data)
+                if offset < 0 or size <= 0 or offset + size > len(data):
+                    raise ValueError("Invalid Mach-O slice bounds")
+                if offset or size != len(data):
+                    path = os.path.join(staging, "slice")
+                    with open(path, "wb") as sliced, memoryview(data) as view:
+                        sliced.write(view[offset:offset + size])
+                yield data, offset, size
+        os.replace(path, cache_path(ipa_id))
 
 
 def load_binary_slice(ipa_id: str) -> bytes:

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "WebDeOb Runtime Recorder",
+  "version": "1.5.0",
+  "description": "Records API request metadata during page loads or interactive sessions for the local WebDeOb dashboard.",
+  "permissions": ["debugger"],
+  "background": { "service_worker": "recorder.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["dashboard.js"]
+    }
+  ]
+}

@@ -81,10 +81,11 @@ export interface ObjCClassesResponse {
 }
 
 export interface FunctionEntry {
+  aliases?: string[];
   address: number;
   size?: number | null;
   name: string;
-  source: "objc_method" | "symbol";
+  source: "objc_method" | "symbol" | "flutter";
   class_name?: string | null;
   is_class_method?: boolean | null;
 }
@@ -117,6 +118,8 @@ export interface DisasmResult {
   callers_in: CallerIn[];
   decompiled_code?: string | null;
   decompile_error?: string | null;
+  dart_code?: string | null;
+  dart_error?: string | null;
 }
 
 export interface DisasmRequestResult {
@@ -173,6 +176,18 @@ export async function getClasses(id: string): Promise<ObjCClassesResponse> {
 
 export async function getFunctions(id: string): Promise<FunctionEntry[]> {
   return json(await fetch(`${API_BASE}/ipas/${id}/functions`));
+}
+
+export async function importFlutterNames(id: string, file: File, member?: string): Promise<{ matched: number; offsets: number }> {
+  const body = new FormData();
+  body.append("file", file);
+  const path = member ? `apks/${id}/functions/flutter-names?member=${encodeURIComponent(member)}` : `ipas/${id}/functions/flutter-names`;
+  const response = await fetch(`${API_BASE}/${path}`, { method: "POST", body });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.detail || "Could not import Flutter names.");
+  }
+  return response.json();
 }
 
 export async function requestDisasm(id: string, address: number): Promise<DisasmRequestResult> {

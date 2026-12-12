@@ -181,6 +181,9 @@ def _binary_stats(ipa: IPA, functions: list[dict]) -> tuple[BinaryStatsOut | Non
 
 
 def _diff_binary(ipa_a: IPA, functions_a: list[dict], ipa_b: IPA, functions_b: list[dict]) -> BinaryDiffOut:
+    # Binary statistics describe the main executable only.
+    functions_a = [f for f in functions_a if f["source"] != "flutter"]
+    functions_b = [f for f in functions_b if f["source"] != "flutter"]
     stats_a, segments_a = _binary_stats(ipa_a, functions_a)
     stats_b, segments_b = _binary_stats(ipa_b, functions_b)
 

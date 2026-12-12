@@ -7,6 +7,8 @@ export interface ReflutterJob {
   size_bytes: number;
   mode: ReflutterMode | string;
   proxy_ip?: string | null;
+  sign_requested: boolean;
+  signed: boolean;
   status: "queued" | "running" | "done" | "failed" | string;
   progress_pct: number;
   message?: string | null;
@@ -106,12 +108,14 @@ export async function uploadReflutter(
   file: File,
   mode: ReflutterMode,
   proxyIp: string | null,
+  sign: boolean,
   onProgress?: (pct: number) => void
 ): Promise<ReflutterJob> {
   const form = new FormData();
   form.append("file", file);
   form.append("mode", mode);
   if (proxyIp) form.append("proxy_ip", proxyIp);
+  if (sign) form.append("sign", "true");
   return uploadWithProgress(`${API_BASE}/reflutter/upload`, form, onProgress);
 }
 

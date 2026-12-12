@@ -1,3 +1,4 @@
+import Divider from "./Divider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import UploadForm from "./UploadForm";
 import {
@@ -159,6 +160,7 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<ReflutterMode>("snapshot");
   const [proxyIp, setProxyIp] = useState("");
+  const [sign, setSign] = useState(true);
   const [showLog, setShowLog] = useState(false);
 
   const [dumps, setDumps] = useState<DumpDartSummary[]>([]);
@@ -200,9 +202,15 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
           return Promise.reject(new Error("Proxy should look like 192.168.1.5 or 192.168.1.5:8083."));
         }
       }
-      return uploadReflutter(file, mode, mode === "traffic" ? proxyIp.trim() : null, onProgress);
+      return uploadReflutter(
+        file,
+        mode,
+        mode === "traffic" ? proxyIp.trim() : null,
+        platform === "android" ? sign : false,
+        onProgress
+      );
     },
-    [mode, proxyIp]
+    [mode, proxyIp, sign, platform]
   );
 
   function onUploaded(job: ReflutterJob) {
@@ -302,6 +310,19 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
           </label>
         )}
 
+        {platform === "android" && (
+          <label className="dyn-checkbox-field">
+            <input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />
+            <span>
+              Debug-sign the patched APK (installable as-is)
+              <span className="muted rf-mode-desc">
+                Signs &amp; zipaligns with uber-apk-signer's debug key so you can install it directly
+                (<code className="mono">adb install …</code>). Uncheck to get the raw unsigned APK.
+              </span>
+            </span>
+          </label>
+        )}
+
         <div className="dyn-field">
           <span>App to patch</span>
           <UploadForm<ReflutterJob>
@@ -344,6 +365,7 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
         )}
       </div>
 
+      <Divider kind="config" />
       <div className="dynamic-results-panel rf-results">
         {!selected ? (
           <div className="empty-state">
@@ -357,6 +379,7 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
               <span className="mono rf-detail-name">{selected.original_filename}</span>
               <span className="rf-badge mono">{MODE_LABEL[selected.mode] ?? selected.mode}</span>
               {selected.proxy_ip && <span className="muted mono">→ {selected.proxy_ip}</span>}
+              {selected.signed && <span className="rf-badge mono">debug-signed</span>}
             </div>
 
             {isActive(selected) && (
@@ -381,13 +404,25 @@ export default function ReflutterPage({ platform }: { platform: "ios" | "android
                     ⬇ Download patched {selected.artifact_filename ?? "artifact"}
                   </a>
                   <span className="muted rf-mode-desc">
-                    Unsigned. For Android:{" "}
-                    <code className="mono">java -jar uber-apk-signer.jar -a {selected.artifact_filename ?? "app.RE.apk"}</code>
-                    , then install. For iOS, re-sign with your signing tool of choice (Sideloadly / codesign) before
-                    installing.
+                    {selected.signed ? (
+                      <>
+                        Debug-signed &amp; zipaligned — install it directly:{" "}
+                        <code className="mono">adb install {selected.artifact_filename ?? "app.RE.apk"}</code>.
+                      </>
+                    ) : selected.platform === "ios" ? (
+                      <>
+                        Unsigned. Re-sign with your signing tool of choice (Sideloadly / codesign) before installing.
+                      </>
+                    ) : (
+                      <>
+                        Unsigned. Sign it with{" "}
+                        <code className="mono">java -jar uber-apk-signer.jar -a {selected.artifact_filename ?? "app.RE.apk"}</code>{" "}
+                        before installing (or re-run with the debug-sign option checked).
+                      </>
+                    )}
                     {selected.mode === "snapshot" && (
                       <>
-                        {" "}Run it once, then pull <code className="mono">dump.dart</code> off the device and load it
+                        {" "}Then run it once, pull <code className="mono">dump.dart</code> off the device, and load it
                         in the viewer below.
                       </>
                     )}

@@ -14,7 +14,7 @@ from ..celery_client import enqueue_reflutter
 from ..config import settings
 from ..db import get_db
 from ..models import DumpDart, ReflutterJob
-from ..reflutter_dump import parse_dump_dart
+from ..reflutter_dump import MAX_DUMP_BYTES, parse_dump_dart
 from ..routes.jobs import _require_internal_token
 from ..schemas import (
     DumpDartOut,
@@ -27,9 +27,6 @@ router = APIRouter(tags=["reflutter"])
 
 CHUNK_SIZE = 1024 * 1024
 VALID_MODES = {"traffic", "snapshot"}
-# dump.dart is plain text but can be large for a big app; cap it well under the
-# binary upload ceiling so a pasted-in wrong file fails fast.
-MAX_DUMP_BYTES = 64 * 1024 * 1024
 
 
 def _job_out(job: ReflutterJob) -> ReflutterJobOut:
@@ -40,6 +37,8 @@ def _job_out(job: ReflutterJob) -> ReflutterJobOut:
         size_bytes=job.size_bytes,
         mode=job.mode,
         proxy_ip=job.proxy_ip,
+        sign_requested=bool(job.sign_requested),
+        signed=bool(job.signed),
         status=job.status,
         progress_pct=job.progress_pct,
         message=job.message,
@@ -63,6 +62,7 @@ async def upload_reflutter(
     file: UploadFile = File(...),
     mode: str = Form(...),
     proxy_ip: str | None = Form(None),
+    sign: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     name = (file.filename or "").lower()
@@ -81,6 +81,9 @@ async def upload_reflutter(
         raise HTTPException(400, "A proxy IP is required for traffic-monitoring mode")
     if mode == "snapshot":
         proxy_ip = None  # not meaningful for the offset-dump mode
+
+    # Debug-signing is Android-only (iOS re-signing needs an Apple identity).
+    sign = bool(sign) and platform == "android"
 
     os.makedirs(settings.uploads_dir, exist_ok=True)
     job_id = uuid.uuid4().hex
@@ -110,12 +113,13 @@ async def upload_reflutter(
         input_path=input_path,
         mode=mode,
         proxy_ip=proxy_ip,
+        sign_requested=sign,
         status="queued",
     )
     db.add(job)
     db.commit()
 
-    task_id = enqueue_reflutter(job.id, input_path, mode, proxy_ip, platform)
+    task_id = enqueue_reflutter(job.id, input_path, mode, proxy_ip, platform, sign)
     job.celery_task_id = task_id
     db.commit()
 
@@ -302,6 +306,7 @@ def internal_reflutter_complete(job_id: str, payload: ReflutterCompletePayload, 
         job.progress_pct = 100
         job.artifact_path = payload.artifact_path
         job.artifact_filename = payload.artifact_filename
+        job.signed = payload.signed
     else:
         job.status = "failed"
         job.error_message = payload.error_message

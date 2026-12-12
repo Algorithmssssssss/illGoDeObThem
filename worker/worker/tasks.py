@@ -2,10 +2,12 @@ import os
 
 import requests
 
-from .binarycache import cache_path, delete_cached_binary, load_binary_slice
+from .binarycache import cache_path, delete_cached_binary, has_cached_binary, load_binary_slice
 from .celery_app import celery_app
 from .disasm import disassemble_function as run_disassemble_function
 from .extract import analyze
+from .flutter import text_range
+from .dart_decompile import decompile_dart
 
 API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "dev-internal-token-change-me")
@@ -58,8 +60,18 @@ def analyze_ipa(self, ipa_id: str, job_id: str, storage_path: str) -> bool:
 @celery_app.task(name="worker.tasks.disassemble_function", bind=True)
 def disassemble_function(self, ipa_id: str, job_id: str, address: int) -> bool:
     try:
-        binary_data = load_binary_slice(ipa_id)
-        result = run_disassemble_function(cache_path(ipa_id), address, binary_data)
+        binary_id = ipa_id
+        flutter_id = f"{ipa_id}.flutter"
+        if has_cached_binary(flutter_id):
+            framework = load_binary_slice(flutter_id)
+            start, end = text_range(framework)
+            if start <= address < end:
+                binary_id = flutter_id
+        binary_data = framework if binary_id == flutter_id else load_binary_slice(ipa_id)
+        path = cache_path(binary_id)
+        result = run_disassemble_function(path, address, binary_data)
+        if binary_id == flutter_id:
+            result.update(decompile_dart(path, address))
         payload = {"success": True, "result": result}
     except Exception as exc:
         payload = {"success": False, "error_message": str(exc)}
@@ -76,4 +88,20 @@ def disassemble_function(self, ipa_id: str, job_id: str, address: int) -> bool:
 @celery_app.task(name="worker.tasks.cleanup_binary")
 def cleanup_binary(ipa_id: str) -> bool:
     delete_cached_binary(ipa_id)
+    delete_cached_binary(f"{ipa_id}.flutter")
     return True
+
+
+@celery_app.task(name="worker.tasks.android_flutter")
+def android_flutter(job_id: str, storage_path: str, member: str, address: int | None):
+    from .android_flutter import analyze_library
+
+    try:
+        payload = {"result": analyze_library(storage_path, member, address)}
+    except Exception as exc:
+        payload = {"error": str(exc) or "Unsupported Flutter library"}
+    response = requests.post(
+        f"{API_INTERNAL_URL}/internal/android-jobs/{job_id}/flutter",
+        json=payload, headers=_headers(), timeout=60,
+    )
+    response.raise_for_status()

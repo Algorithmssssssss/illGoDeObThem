@@ -49,6 +49,8 @@ services:
     environment:
       - DATABASE_PATH=/data/app.db
       - UPLOADS_DIR=/uploads
+      - WEBDEOB_INTERNAL_HOSTS=${WEBDEOB_INTERNAL_HOSTS:-}
+      - WEBDEOB_INTERNAL_NETWORKS=${WEBDEOB_INTERNAL_NETWORKS:-}
       - REFLUTTER_ARTIFACTS_DIR=/reflutter-artifacts
       - REDIS_URL=redis://redis:6379/0
       - INTERNAL_TOKEN=${INTERNAL_TOKEN:-dev-internal-token-change-me}

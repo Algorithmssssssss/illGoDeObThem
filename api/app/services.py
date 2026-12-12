@@ -41,11 +41,15 @@ def get_merged_functions(db: Session, ipa_id: str) -> list[dict]:
     for s in db.query(SymbolEntry).filter(SymbolEntry.ipa_id == ipa_id).all():
         if s.address not in seen_addresses:
             seen_addresses.add(s.address)
+            aliases = json.loads(s.aliases_json) if s.aliases_json else []
+            if s.imported_name and s.name != s.imported_name and not s.name.startswith(("Flutter sub_", "Flutter VM sub_")):
+                aliases.insert(0, s.name)
             functions.append({
+                "aliases": [alias for alias in aliases if alias != s.imported_name],
                 "address": s.address,
                 "size": s.size,
-                "name": s.name,
-                "source": "symbol",
+                "name": s.imported_name or s.name,
+                "source": s.source or "symbol",
                 "class_name": None,
                 "is_class_method": None,
             })

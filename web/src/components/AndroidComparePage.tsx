@@ -1,3 +1,4 @@
+import Divider from "./Divider";
 import { useEffect, useMemo, useState } from "react";
 import { FileChanged, FileEntry } from "../api";
 import { APK, ApkCompareResult, DexClassChanged, DexClassSummary, compareApkScans } from "../androidApi";
@@ -124,6 +125,7 @@ export default function AndroidComparePage({
                 jumpTargets={() => [{ label: "A", scanId: result.a.id }]}
                 onJump={(scanId, f) => onJumpToScan(scanId, { kind: "file", path: f.path })}
               />
+              <Divider kind="comparison" />
               <DiffColumn
                 title="Only in B"
                 count={result.files.only_in_b_total}
@@ -139,6 +141,7 @@ export default function AndroidComparePage({
                 jumpTargets={() => [{ label: "B", scanId: result.b.id }]}
                 onJump={(scanId, f) => onJumpToScan(scanId, { kind: "file", path: f.path })}
               />
+              <Divider kind="comparison" index={1} />
               <DiffColumn
                 title="Changed size"
                 count={result.files.changed_total}
@@ -180,6 +183,7 @@ export default function AndroidComparePage({
                 jumpTargets={() => [{ label: "A", scanId: result.a.id }]}
                 onJump={(scanId, c) => onJumpToScan(scanId, { kind: "class", name: c.name })}
               />
+              <Divider kind="comparison" />
               <DiffColumn
                 title="Only in B"
                 count={result.classes.only_in_b_total}
@@ -195,6 +199,7 @@ export default function AndroidComparePage({
                 jumpTargets={() => [{ label: "B", scanId: result.b.id }]}
                 onJump={(scanId, c) => onJumpToScan(scanId, { kind: "class", name: c.name })}
               />
+              <Divider kind="comparison" index={1} />
               <DiffColumn
                 title="Changed"
                 count={result.classes.changed_total}

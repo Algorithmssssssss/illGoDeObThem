@@ -1,4 +1,8 @@
 celery==5.4.0
+# Pin kombu to the release matched with celery 5.4.0; newer kombu's Redis
+# transport imports `packaging` (not pulled by plain `celery`) and kombu 5.7
+# requires redis-py >=6.1 while this image pins redis 5.0.8.
+kombu==5.4.0
 redis==5.0.8
 requests==2.32.3
 androguard==4.1.4

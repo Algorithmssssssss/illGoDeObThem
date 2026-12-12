@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from .bundle import write_dex_archive
+
 EXTRACT_ROOT = os.environ.get("EXTRACT_DIR", "/work")
 JADX_BIN = os.environ.get("JADX_BIN", "/opt/jadx/bin/jadx")
 APKTOOL_JAR = os.environ.get("APKTOOL_JAR", "/opt/apktool.jar")
@@ -100,6 +102,10 @@ def decompile_class(apk_path: str, class_name: str) -> dict:
     os.makedirs(EXTRACT_ROOT, exist_ok=True)
     work_dir = tempfile.mkdtemp(prefix="decompile_", dir=EXTRACT_ROOT)
     try:
+        if apk_path.lower().endswith(".aab"):
+            dex_archive = os.path.join(work_dir, "classes.apk")
+            write_dex_archive(apk_path, dex_archive)
+            apk_path = dex_archive
         java_code, java_error = _run_jadx(apk_path, class_name, work_dir)
         smali_code, smali_error = _run_apktool(apk_path, class_name, work_dir)
 

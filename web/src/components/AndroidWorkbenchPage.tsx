@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import AndroidFlutterFunctions from "./AndroidFlutterFunctions";
+import Divider from "./Divider";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   APK,
   AndroidJob,
@@ -28,7 +30,7 @@ import FileViewer from "./FileViewer";
 import DexClassBrowser from "./DexClassBrowser";
 import DexClassDetailView from "./DexClassDetailView";
 
-type WorkspaceTab = "files" | "manifest" | "classes";
+type WorkspaceTab = "files" | "manifest" | "classes" | "functions";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -69,6 +71,12 @@ export default function AndroidWorkbenchPage({
   const [sourceProgress, setSourceProgress] = useState<AndroidJob | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const sourceWsRef = useRef<WebSocket | null>(null);
+
+  const libraries = useMemo(() => flattenFiles(tree)
+    .filter(node => node.kind === "file" && /^(?:[^/]+\/)?lib\/[^/]+\/libapp\.so$/.test(node.path))
+    .map(node => node.path)
+    .sort((a, b) => Number(b.includes("/arm64-v8a/")) - Number(a.includes("/arm64-v8a/"))
+      || Number(b.startsWith("base/")) - Number(a.startsWith("base/")) || a.localeCompare(b)), [tree]);
 
   const loadResults = useCallback((apkId: string) => {
     getApkTree(apkId).then(setTree).catch(console.error);
@@ -303,8 +311,8 @@ export default function AndroidWorkbenchPage({
     <>
       <aside className="scan-sidebar">
         <UploadForm
-          accept=".apk"
-          label="Drop an .apk"
+          accept=".apk,.aab"
+          label="Drop an APK or AAB"
           uploadFn={uploadApk}
           onUploaded={(apk) => {
             onApksChanged();
@@ -338,12 +346,13 @@ export default function AndroidWorkbenchPage({
           {apks.length === 0 && <div className="empty-hint small">No scans yet.</div>}
         </div>
       </aside>
+      <Divider kind="scan" />
 
       <div className="content">
         {!selectedApkId && (
           <div className="empty-state">
             <div className="empty-state-icon">🤖</div>
-            <div>Upload an .apk to get started.</div>
+            <div>Upload an APK or AAB to get started.</div>
           </div>
         )}
 
@@ -377,15 +386,25 @@ export default function AndroidWorkbenchPage({
                 <button className={`tab-btn ${tab === "classes" ? "active" : ""}`} onClick={() => setTab("classes")}>
                   Classes {classes.length > 0 && <span className="tab-count">{classes.length}</span>}
                 </button>
+                {libraries.length > 0 && (
+                  <button className={`tab-btn ${tab === "functions" ? "active" : ""}`} onClick={() => setTab("functions")}>
+                    Flutter Functions
+                  </button>
+                )}
               </div>
             </div>
+
+            {tab === "functions" && libraries.length > 0 && (
+              <AndroidFlutterFunctions key={selectedApkId} apkId={selectedApkId} libraries={libraries} />
+            )}
 
             {tab === "files" && (
               <div className="workspace">
                 <div className="panel tree-panel">
-                  <div className="panel-heading">APK contents</div>
+                  <div className="panel-heading">Package contents</div>
                   <FileTree nodes={tree} onSelect={setSelectedNode} selectedPath={selectedNode?.path ?? null} getIcon={androidIconFor} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {!selectedNode && (
                     <div className="empty-state">
@@ -443,6 +462,7 @@ export default function AndroidWorkbenchPage({
                 <div className="panel tree-panel">
                   <DexClassBrowser classes={classes} selected={selectedClass?.name ?? null} onSelect={setSelectedClass} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {classWarnings.length > 0 && (
                     <div className="notice">{classWarnings.join(" ")}</div>

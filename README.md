@@ -1,21 +1,20 @@
 # iOSDeOb
 
-A self-hosted iOS/Android reverse-engineering workbench. Upload an `.ipa` or
-`.apk` and get a Hopper/JADX-style browser for it — a switcher at the top of
+A self-hosted iOS/Android reverse-engineering workbench. Upload an `.ipa`,
+`.apk`, or `.aab` and get a Hopper/JADX-style browser for it — a switcher at the top of
 the page ("🍎 iOSDeOb" / "🤖 AndroidDeOb") flips between the two, each with its
 own scan list:
 
 - **iOS (`.ipa`)**: unzipped bundle contents, an Objective-C class/method
   tree, ARM64 disassembly with a Ghidra-backed pseudo-C decompiler, scan
   comparison, and Frida-based dynamic instrumentation against a real device.
-- **Android (`.apk`)**: unzipped APK contents, a parsed AndroidManifest.xml,
+- **Android (`.apk`, `.aab`)**: original archive contents, a parsed AndroidManifest.xml,
   a DEX class/method/field tree, JADX-decompiled Java + smali disassembly
   per class, and scan comparison. See [Android support](#android-support)
   for what's not there yet (dynamic analysis, MCP tools).
 
 Both platforms also expose their analysis to AI agents — see
-[Setting up the MCP server](#4-optional-set-up-the-mcp-server) (currently
-iOS-only; Android MCP tools are a planned follow-up).
+[Setting up the MCP server](#4-optional-set-up-the-mcp-server).
 
 Built for de-obfuscating and understanding IPAs/APKs you own or are
 explicitly authorized to test — see [Responsible use](#responsible-use).
@@ -52,22 +51,116 @@ explicitly authorized to test — see [Responsible use](#responsible-use).
   app's Flutter engine with [reFlutter](https://github.com/Impact-I/reFlutter):
   either reroute its traffic through a Burp proxy, or make it emit a `dump.dart`
   of the reconstructed Dart library/class/function layout at launch. Upload an
-  `.ipa`/`.apk`, pick the mode, download the (unsigned) patched build, then
+  `.ipa`/`.apk`, pick the mode (APKs can be debug-signed in place so they
+  install directly), download the patched build, then
   upload the device-produced `dump.dart` to browse the recovered Dart symbol
   tree. Works for both iOS and Android — see [reFlutter](#reflutter-patching-flutter-apps).
-- **MCP server** — exposes the same analysis (upload, file tree, classes,
-  functions, decompiled pseudo-C) as MCP tools, so Claude Code, Claude
-  Desktop, or any other MCP client can upload an IPA and reason about what
-  it does — see [Setting up the MCP server](#4-optional-set-up-the-mcp-server).
-  IPA/iOS only for now.
+- **MCP server** — exposes the same analysis as MCP tools, so Claude Code,
+  Claude Desktop, or any other MCP client can upload an IPA/APK and reason
+  about what it does: file browsing and decompiled code on iOS (Ghidra
+  pseudo-C), plus AndroidManifest/DEX browsing and JADX + smali
+  decompilation on Android — see
+  [Setting up the MCP server](#4-optional-set-up-the-mcp-server).
+
+## WebDeOb
+
+To share a WebDeOb-only Docker setup, run
+`python3 scripts/package_webdeob.py /path/to/WebDeOb.zip`. The archive contains
+a standalone Compose app, source, setup instructions, and the Chrome recorder.
+The repository's main Compose setup continues to include all three tools.
+
+Select **WebDeOb** in the top switcher and enter an HTTP or HTTPS URL for a
+site you own or are authorized to review. For internal sites, set
+`WEBDEOB_INTERNAL_NETWORKS=10.24.0.0/16,192.168.30.0/24` with your approved
+app subnets in the Compose `.env` and recreate the API container. DNS names
+in those subnets work without per-host entries. `WEBDEOB_INTERNAL_HOSTS`
+remains available for exact-host exceptions. Docker must resolve and reach
+the private DNS names. The capture saves the starting HTML,
+linked same-origin pages, and JavaScript and CSS referenced by those
+pages, including module preloads and literal imports. The Chrome recorder can
+add browser-loaded static assets to a fresh capture. **Capture Browser Sources**
+starts with Chrome only. It saves the initial page's served files and source-map
+originals when their contents are available, and offers a **Download source ZIP**
+button. **Start recording** opens an interactive Chrome tab. Return to
+WebDeOb and click **Stop recording** to save later sources and API requests.
+A session covers same-origin navigation for up to 10 minutes. **API Endpoints** lists references found in saved HTML and JavaScript
+with the destination server, method when identifiable, and a link to the
+source line. **Environment & Secrets** flags common Angular environment
+settings and potential hardcoded credentials in the saved HTML and scripts.
+The crawler also saves directly linked same-origin environment JSON with
+detected credential values masked. These
+references come from static inspection. Captures skip
+authentication, browser execution, and cross-origin resources. Each run is
+limited to 30 requests and 10 MiB initially. JavaScript files can be up to
+5 MiB each. A recorder pass can add up to 30 requests and 10 MiB.
+
+For automatic **Runtime Requests**, load the included `webdeob-recorder`
+Chrome extension once. In Chrome, open Extensions → Manage Extensions,
+enable **Developer mode**, choose **Load unpacked**, and select that folder.
+Refresh WebDeOb at `http://localhost:8080` or `http://127.0.0.1:8080`.
+Submitting a URL then records API requests from a temporary browser tab and
+saves the page, script and line when Chrome provides them. The recorder
+observes the initial load plus six seconds, up to eighteen seconds total.
+It does not click through the site. Chrome may display a debugging banner
+while the recording runs.
+
+To attach a recording of a longer or interactive session, open
+DevTools → Network, enable **Preserve log** if you will navigate, reload the
+page, and use the app. Export a sanitized HAR and import it under **Runtime
+Requests**. WebDeOb stores the request method, URL path, status and available
+page and initiator metadata. Parsing runs in the dashboard browser. Click a runtime request to inspect request and
+response headers, status, and recorded sizes. Headers retain their names and
+only allowlisted media types or numeric lengths as values. JSON previews
+show structure. Text, numeric values, and sensitive fields are masked in the
+browser and checked again on the server. Query values and raw bodies are
+omitted. The server receives sanitized metadata and previews. Each import
+replaces the previously saved recording for that capture.
+
+
+### WebDeOb MCP reports
+
+Restart the existing MCP server to load `list_webdeob_captures` and
+`get_webdeob_report`. The saved capture IDs are the same ones used in the
+dashboard. Fetch the overview first, then paginate through the static,
+runtime, and environment sections as needed. The report includes evidence
+locations and destination servers. It omits credential values, raw source,
+headers, and bodies.
+
+For example, ask your agent to list the saved WebDeOb captures and summarize
+a selected capture by destination server, possible credential exposure, and
+supporting file or script locations. Ask it to distinguish static references
+from requests observed at runtime. The standalone ZIP includes an optional
+Docker MCP service and setup instructions.
+
+## Flutter function names
+
+The native worker uses [dae](https://github.com/ejfkdev/dae) locally to recover
+library, class and method names from supported ARM64 and x86-64 Dart AOT
+snapshots. Open **Functions** on iOS or **Flutter Functions** on Android and
+select **Named Flutter functions**. Search and JSON export include aliases when
+multiple methods share code. iOS runs recovery at scan time. Android runs it
+when a library is first indexed. Existing iOS scans can be reanalyzed.
+Stripped entries keep address labels, and obfuscated identifiers may remain
+short or unreadable. ARM32 uses available native symbols. Importing a matching
+`dump.dart` is optional and takes precedence over automatically recovered names.
 
 ## Android support
 
-Switch to "🤖 AndroidDeOb" at the top of the page and drop an `.apk`. Static
+Switch to "🤖 AndroidDeOb" at the top of the page and drop an `.apk` or `.aab`.
+For app bundles, the workbench reads the base module manifest and indexes DEX files across modules. Static
 analysis parity with the iOS side: file browser, a parsed
 AndroidManifest.xml (package, permissions, components, SDK levels), a
 DEX class browser (methods/fields/access flags for every app-defined
-class), and scan comparison across two APK uploads.
+class), and scan comparison across two Android uploads.
+
+For Flutter release builds containing `libapp.so`, open **Flutter Functions**.
+Choose a library by module and ABI. The native worker reads the Dart AOT
+instruction tables on first use and caches results per library. Search by
+name or hex address, select a function for assembly, pseudo-C and direct
+references, or choose **Export Flutter JSON**. **Import dump.dart** matches
+exact library offsets from the same build and ABI. Entries without names use
+address labels. Debug builds without AOT code and unsupported snapshot layouts
+cannot provide this index.
 
 Selecting a class triggers on-demand decompilation — the same "click it,
 watch it decompile, then it's cached" model as iOS's function disassembly —
@@ -77,11 +170,16 @@ only processes the one class you clicked; apktool has no equivalent
 single-class mode, so the smali side costs a full (but fast) dex
 disassembly on whichever class you open first.
 
-**Not yet built** — both are natural follow-ups, not fundamental limitations:
+**Not yet built** — a natural follow-up, not a fundamental limitation:
 - **Dynamic analysis (Frida)** — Frida itself supports Android, but Java
   method tracing needs its own hook design, separate from `frida-bridge`'s
   ObjC-specific one.
-- **MCP tools** — `mcp-server` currently only exposes the iOS analysis.
+
+Android static analysis is available to AI agents too: `mcp-server` exposes
+`upload_apk`, `list_android_scans`, `get_android_manifest`,
+`list_android_classes`, `get_android_class`, `decompile_android_class`,
+`list_android_flutter_functions`, `get_android_flutter_function`, and
+file-browsing tools alongside the iOS set.
 
 ## reFlutter (patching Flutter apps)
 
@@ -100,9 +198,12 @@ Flutter engine so you can actually see inside it.
      pinning for inspection.
 2. Drop an `.ipa` (iOS) or `.apk` (Android). The `reflutter` service downloads
    the matching pre-patched Flutter engine, swaps it in, and repackages.
-3. Download the patched build. **It is unsigned** — re-sign and install it
-   yourself (Android: `java -jar uber-apk-signer.jar -a <file>.RE.apk`; iOS:
-   Sideloadly/`codesign`).
+   - **Android only:** leave **"Debug-sign the patched APK"** checked and the
+     service signs + zipaligns the result with `uber-apk-signer`'s debug key,
+     so the download installs directly (`adb install …`) with no extra step.
+3. Download the patched build. If you turned off debug-signing (or it's iOS),
+   it's **unsigned** — re-sign it yourself first (Android:
+   `java -jar uber-apk-signer.jar -a <file>.RE.apk`; iOS: Sideloadly/`codesign`).
 4. Run the signed build on a device you control, pull the `dump.dart` it wrote,
    and upload it into the **dump.dart viewer** to browse the recovered Dart
    library/class/function tree (with a filter and the code offsets). Cross-
@@ -162,7 +263,7 @@ reflutter/      Celery worker that patches Flutter apps with reFlutter (Docker, 
 web/            React + TypeScript frontend (iOS + Android, switched in the UI)
 proxy/          Caddy config (the reverse proxy in front of everything)
 frida-bridge/   Dynamic-analysis worker — runs on your host, not in Docker (iOS only)
-mcp-server/     MCP server — also runs on your host (iOS only)
+mcp-server/     MCP server — also runs on your host (iOS and Android)
 docker-compose.yml   Defines proxy/web/api/worker/worker-android/reflutter/redis
 ```
 

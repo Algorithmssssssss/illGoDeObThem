@@ -1,4 +1,4 @@
-<title>iOSDeOb MCP</title>
+<title>iOSDeOb / AndroidDeOb MCP</title>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 
@@ -376,16 +376,17 @@
 
   <main>
     <section class="hero" id="top">
-      <span class="eyebrow">iOSDeOb · Model Context Protocol</span>
+      <span class="eyebrow">iOSDeOb / AndroidDeOb · Model Context Protocol</span>
       <h1>Let an AI agent read your decompiled code</h1>
       <p class="lede">
-        The iOSDeOb MCP server exposes your local static-analysis stack — file tree,
-        Objective-C classes, and on-demand Ghidra decompilation — as eleven tools any
-        MCP-compatible agent can call. Upload an <span class="mono">.ipa</span>, then
-        ask it what the app actually does.
+        The iOSDeOb MCP server exposes your local static-analysis stack — file trees,
+        Objective-C and DEX classes, and on-demand Ghidra/JADX decompilation — as
+        twenty tools any MCP-compatible agent can call. Upload an
+        <span class="mono">.ipa</span> or <span class="mono">.apk</span>, then ask it
+        what the app actually does.
       </p>
       <div class="meta-row">
-        <span class="chip">11 tools</span>
+        <span class="chip">20 tools</span>
         <span class="chip">stdio transport</span>
         <span class="chip">talks to localhost:8080</span>
         <span class="chip">no auth · local only</span>
@@ -412,12 +413,12 @@
         <div class="flow-arrow">→</div>
         <div class="flow-box">
           <span class="k">HTTP · localhost:8080</span>
-          <span class="v teal">iOSDeOb API</span>
+          <span class="v teal">iOSDeOb / AndroidDeOb API</span>
         </div>
         <div class="flow-arrow">→</div>
         <div class="flow-box">
           <span class="k">Docker Compose stack</span>
-          <span class="v">worker · radare2 · Ghidra</span>
+          <span class="v">worker · radare2 · Ghidra · JADX</span>
         </div>
       </div>
       <p class="muted" style="margin-top:16px;">
@@ -467,14 +468,16 @@ python3 -m venv .venv
     <section id="tools">
       <h2>Tool reference</h2>
       <p class="muted">
-        Every tool talks to the scan by <span class="mono">ipa_id</span> (returned from
-        <span class="mono">upload_ipa</span> or <span class="mono">list_scans</span>).
+        iOS tools address the scan by <span class="mono">ipa_id</span> (from
+        <span class="mono">upload_ipa</span> or <span class="mono">list_scans</span>);
+        Android tools use <span class="mono">apk_id</span> (from
+        <span class="mono">upload_apk</span> or <span class="mono">list_android_scans</span>).
         Search tools are paginated — a query always returns a capped, summarized page,
         never the whole binary's data at once.
       </p>
 
       <div class="tool-group">
-        <div class="tool-group-title">Scans</div>
+        <div class="tool-group-title">iOS scans</div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag write">writes</span> upload_ipa<span class="args">(file_path, wait=true, timeout_seconds=300)</span></div>
           <div class="tool-desc">Uploads a local .ipa and blocks until extraction finishes (or fails/times out), returning the scan record.</div>
@@ -490,7 +493,7 @@ python3 -m venv .venv
       </div>
 
       <div class="tool-group">
-        <div class="tool-group-title">Bundle contents</div>
+        <div class="tool-group-title">iOS bundle contents</div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag read">reads</span> list_files<span class="args">(ipa_id, query?, limit=50)</span></div>
           <div class="tool-desc">Search the unzipped bundle by filename/path substring — Info.plist, storyboards, embedded frameworks.</div>
@@ -510,7 +513,7 @@ python3 -m venv .venv
       </div>
 
       <div class="tool-group">
-        <div class="tool-group-title">Code</div>
+        <div class="tool-group-title">iOS code</div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag read">reads</span> list_classes<span class="args">(ipa_id, query?, limit=50)</span></div>
           <div class="tool-desc">Search Objective-C classes by name — returns a compact summary per class.</div>
@@ -526,6 +529,54 @@ python3 -m venv .venv
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag compute">runs r2 + Ghidra</span> get_function_detail<span class="args">(ipa_id, address, include_assembly=false)</span></div>
           <div class="tool-desc">The main event: disassembles and decompiles one function on demand, returning Ghidra's pseudo-C, calls made, and direct callers. Cached after the first call.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Android scans</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag write">writes</span> upload_apk<span class="args">(file_path, wait=true, timeout_seconds=600)</span></div>
+          <div class="tool-desc">Uploads a local .apk and blocks until extraction/parsing finishes (or fails/times out), returning the scan record.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_scans<span class="args">()</span></div>
+          <div class="tool-desc">Every .apk previously uploaded, most recent first.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_scan_info<span class="args">(apk_id)</span></div>
+          <div class="tool-desc">Status plus the full analysis/decompilation job history.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Android bundle &amp; manifest</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_files<span class="args">(apk_id, query?, limit=50)</span></div>
+          <div class="tool-desc">Search the APK archive by filename/path substring — classes*.dex, lib/, assets/, res/.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> read_android_file<span class="args">(apk_id, path)</span></div>
+          <div class="tool-desc">Text/XML/JSON come back in full; large/binary files as a hex preview + metadata. Image bytes are never returned.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_manifest<span class="args">(apk_id)</span></div>
+          <div class="tool-desc">Parsed AndroidManifest.xml — package, version, SDK levels, permissions, components.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Android code</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_classes<span class="args">(apk_id, query?, limit=50, offset=0)</span></div>
+          <div class="tool-desc">Search DEX classes by name server-side — returns a compact, paginated summary per class.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_class<span class="args">(apk_id, class_name)</span></div>
+          <div class="tool-desc">Full class metadata: superclass, interfaces, access flags, and every method and field.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag compute">runs JADX + apktool</span> decompile_android_class<span class="args">(apk_id, class_name)</span></div>
+          <div class="tool-desc">The main event: decompiles one class on demand, returning JADX Java and apktool smali side by side. Cached after the first call.</div>
         </div>
       </div>
     </section>
@@ -628,6 +679,8 @@ python3 -m venv .venv
         <div class="prompt">List classes matching "Login" in that scan, then decompile whatever handles the submit button.</div>
         <div class="prompt">Check get_entitlements — does this app declare any associated domains or iCloud containers?</div>
         <div class="prompt">Search functions for "Biometric" and summarize how Face ID login is wired up.</div>
+        <div class="prompt">Upload ~/Downloads/MyApp.apk to the Android side and summarize its permissions and exported components.</div>
+        <div class="prompt">Search Android classes for "Login", then decompile the one that handles the submit button to Java.</div>
       </div>
     </section>
 
@@ -642,8 +695,8 @@ python3 -m venv .venv
         <div class="a">The Docker stack probably isn't running. Check <span class="mono">curl http://localhost:8080/api/health</span> — if that doesn't return <span class="mono">ok</span>, run <span class="mono">docker compose up -d</span> from the project root first.</div>
       </div>
       <div class="qa">
-        <div class="q">upload_ipa times out on a large file</div>
-        <div class="a">Pass a longer <span class="mono">timeout_seconds</span>, or call it with <span class="mono">wait=false</span> and poll <span class="mono">get_scan_info</span> until status is "ready".</div>
+        <div class="q">upload_ipa / upload_apk times out on a large file</div>
+        <div class="a">Pass a longer <span class="mono">timeout_seconds</span>, or call it with <span class="mono">wait=false</span> and poll <span class="mono">get_scan_info</span> / <span class="mono">get_android_scan_info</span> until status is "ready".</div>
       </div>
       <div class="qa">
         <div class="q">get_function_detail's decompiled_code is empty</div>
@@ -664,7 +717,7 @@ python3 -m venv .venv
 </div>
 
 <footer>
-  iOSDeOb MCP server · runs from <span class="mono">mcp-server/server.py</span> · talks to the API on <span class="mono">localhost:8080</span>
+  iOSDeOb / AndroidDeOb MCP server · runs from <span class="mono">mcp-server/server.py</span> · talks to the API on <span class="mono">localhost:8080</span>
 </footer>
 
 <script>

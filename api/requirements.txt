@@ -3,6 +3,11 @@ uvicorn[standard]==0.30.6
 sqlalchemy==2.0.35
 pydantic==2.9.2
 celery==5.4.0
+# celery 5.4.0 allows any kombu <6, so pip resolves the newest one (5.7.x),
+# whose Redis transport imports `packaging` (not installed unless kombu's
+# [redis] extra is requested) and requires redis-py >=6.1 (celery 5.4 pins
+# redis <6). Pin the kombu that shipped with celery 5.4.0.
+kombu==5.4.0
 redis==5.0.8
 python-multipart==0.0.12
 websockets==13.1
