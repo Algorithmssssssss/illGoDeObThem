@@ -1,14 +1,23 @@
 # iOSDeOb
 
-A self-hosted iOS IPA reverse-engineering workbench. Upload an `.ipa` and get a
-Hopper/JADX-style browser for it: unzipped bundle contents, an Objective-C
-class/method tree, ARM64 disassembly with a Ghidra-backed pseudo-C
-decompiler, a side-by-side scan comparison view, and Frida-based dynamic
-instrumentation against a real device — all through one web UI, plus an MCP
-server so an AI agent can drive the same analysis.
+A self-hosted iOS/Android reverse-engineering workbench. Upload an `.ipa`,
+`.apk`, or `.aab` and get a Hopper/JADX-style browser for it — a switcher at the top of
+the page ("🍎 iOSDeOb" / "🤖 AndroidDeOb") flips between the two, each with its
+own scan list:
 
-Built for de-obfuscating and understanding IPAs you own or are explicitly
-authorized to test — see [Responsible use](#responsible-use).
+- **iOS (`.ipa`)**: unzipped bundle contents, an Objective-C class/method
+  tree, ARM64 disassembly with a Ghidra-backed pseudo-C decompiler, scan
+  comparison, and Frida-based dynamic instrumentation against a real device.
+- **Android (`.apk`, `.aab`)**: original archive contents, a parsed AndroidManifest.xml,
+  a DEX class/method/field tree, JADX-decompiled Java + smali disassembly
+  per class, and scan comparison. See [Android support](#android-support)
+  for what's not there yet (dynamic analysis, MCP tools).
+
+Both platforms also expose their analysis to AI agents — see
+[Setting up the MCP server](#4-optional-set-up-the-mcp-server).
+
+Built for de-obfuscating and understanding IPAs/APKs you own or are
+explicitly authorized to test — see [Responsible use](#responsible-use).
 
 ## Features
 
@@ -37,25 +46,213 @@ authorized to test — see [Responsible use](#responsible-use).
   UI and run alongside the built-in hooks in its own isolated script
   instance. This piece runs natively on your Mac, not in Docker, and is
   entirely optional/additive — see [Setting up dynamic analysis](#3-optional-set-up-dynamic-analysis-frida-bridge).
-- **MCP server** — exposes the same analysis (upload, file tree, classes,
-  functions, decompiled pseudo-C) as MCP tools, so Claude Code, Claude
-  Desktop, or any other MCP client can upload an IPA and reason about what
-  it does — see [Setting up the MCP server](#4-optional-set-up-the-mcp-server).
+- **reFlutter** — for Flutter apps (where the ObjC/DEX class browsers come up
+  nearly empty, because Dart compiles to an opaque native snapshot), patch the
+  app's Flutter engine with [reFlutter](https://github.com/Impact-I/reFlutter):
+  either reroute its traffic through a Burp proxy, or make it emit a `dump.dart`
+  of the reconstructed Dart library/class/function layout at launch. Upload an
+  `.ipa`/`.apk`, pick the mode (APKs can be debug-signed in place so they
+  install directly), download the patched build, then
+  upload the device-produced `dump.dart` to browse the recovered Dart symbol
+  tree. Works for both iOS and Android — see [reFlutter](#reflutter-patching-flutter-apps).
+- **MCP server** — exposes the same analysis as MCP tools, so Claude Code,
+  Claude Desktop, or any other MCP client can upload an IPA/APK and reason
+  about what it does: file browsing and decompiled code on iOS (Ghidra
+  pseudo-C), plus AndroidManifest/DEX browsing and JADX + smali
+  decompilation on Android — see
+  [Setting up the MCP server](#4-optional-set-up-the-mcp-server).
+
+## WebDeOb
+
+Select **WebDeOb** in the full stack's top switcher, or use the standalone
+Docker Compose package when you only need web captures.
+
+### Publish and share the standalone images
+
+The root [publishing script](build-and-push.sh) builds for Linux amd64 and
+arm64 by default. Running it without service names publishes the full suite
+and the two standalone images. To publish only WebDeOb and its optional MCP
+server, sign in to Docker Hub and use the namespace and tag you want to share.
+
+```sh
+docker login
+DOCKER_NS=your-dockerhub-namespace TAG=v1.6 ./build-and-push.sh webdeob webdeob-mcp
+python3 scripts/package_webdeob.py /path/to/WebDeOb.zip
+```
+
+This publishes `iosdeob-webdeob` and `iosdeob-webdeob-mcp` under the chosen
+namespace. The ZIP includes the pull-only Compose file, the Chrome recorder,
+and instructions for building from source if needed.
+
+### Run the standalone package
+
+Extract `WebDeOb.zip` and open a terminal in the `WebDeOb` folder. Copy
+`.env.example` to `.env` and set `DOCKER_NS` and `TAG` to the values used
+for publishing. If the repositories are private, sign in to Docker Hub.
+Then pull and start the dashboard.
+
+```sh
+docker compose -f compose.pull.yaml pull
+docker compose -f compose.pull.yaml up -d
+```
+
+Open [WebDeOb](http://localhost:8080). Saved captures stay in the Compose
+`captures` volume. If you want MCP, pull its optional image and follow the
+[standalone MCP setup](webdeob-standalone/README.md#mcp-reports).
+
+```sh
+docker compose -f compose.pull.yaml --profile mcp pull mcp
+```
+
+### Capture and inspect a web app
+
+Enter an HTTP or HTTPS URL for a site you own or are authorized to review.
+For internal apps, set `WEBDEOB_INTERNAL_NETWORKS` to your approved private
+subnets in `.env` and recreate the service. `WEBDEOB_INTERNAL_HOSTS` accepts
+exact-host exceptions. Docker must resolve and reach those DNS names.
+
+- **Capture source** saves the starting HTML, linked same-origin pages, and
+  referenced JavaScript and CSS, including module preloads and literal
+  imports. It can also save directly linked environment JSON.
+- **Capture Browser Sources** saves static files from Chrome's initial page
+  load, including later-loaded bundles, styles, images, and fonts. Use
+  **Source files → Download source ZIP** to export them.
+- **Start recording** opens the site in Chrome. Click through the app, then
+  return to the dashboard and choose **Stop recording**. A session covers
+  same-origin navigation for up to 10 minutes.
+
+For browser capture, open `chrome://extensions`, enable **Developer mode**,
+and use **Load unpacked** to select the included `webdeob-recorder` folder.
+Reload that extension after an update. Use the dashboard at
+`http://localhost:8080` or `http://127.0.0.1:8080` for recording.
+
+**API Endpoints** lists static references with their destination and source
+line. **Environment & Secrets** flags possible hardcoded credentials and
+masks their values in the findings list. **Runtime Requests** shows observed
+calls, their destination and initiator, and masked request and response
+details. You can also import a sanitized HAR.
+
+### WebDeOb MCP reports
+
+Restart the existing MCP server to load `list_webdeob_captures` and
+`get_webdeob_report`. The saved capture IDs are the same ones used in the
+dashboard. Fetch the overview first, then paginate through the static,
+runtime, and environment sections as needed. The report includes evidence
+locations and destination servers. It omits credential values, raw source,
+headers, and bodies.
+
+For example, ask your agent to list the saved WebDeOb captures and summarize
+a selected capture by destination server, possible credential exposure, and
+supporting file or script locations. Ask it to distinguish static references
+from requests observed at runtime. The standalone ZIP includes an optional
+Docker MCP service and setup instructions.
+
+## Flutter function names
+
+The native worker uses [dae](https://github.com/ejfkdev/dae) locally to recover
+library, class and method names from supported ARM64 and x86-64 Dart AOT
+snapshots. Open **Functions** on iOS or **Flutter Functions** on Android and
+select **Named Flutter functions**. Search and JSON export include aliases when
+multiple methods share code. iOS runs recovery at scan time. Android runs it
+when a library is first indexed. Existing iOS scans can be reanalyzed.
+Stripped entries keep address labels, and obfuscated identifiers may remain
+short or unreadable. ARM32 uses available native symbols. Importing a matching
+`dump.dart` is optional and takes precedence over automatically recovered names.
+
+## Android support
+
+Switch to "🤖 AndroidDeOb" at the top of the page and drop an `.apk` or `.aab`.
+For app bundles, the workbench reads the base module manifest and indexes DEX files across modules. Static
+analysis parity with the iOS side: file browser, a parsed
+AndroidManifest.xml (package, permissions, components, SDK levels), a
+DEX class browser (methods/fields/access flags for every app-defined
+class), and scan comparison across two Android uploads.
+
+For Flutter release builds containing `libapp.so`, open **Flutter Functions**.
+Choose a library by module and ABI. The native worker reads the Dart AOT
+instruction tables on first use and caches results per library. Search by
+name or hex address, select a function for assembly, pseudo-C and direct
+references, or choose **Export Flutter JSON**. **Import dump.dart** matches
+exact library offsets from the same build and ABI. Entries without names use
+address labels. Debug builds without AOT code and unsupported snapshot layouts
+cannot provide this index.
+
+Selecting a class triggers on-demand decompilation — the same "click it,
+watch it decompile, then it's cached" model as iOS's function disassembly —
+via [JADX](https://github.com/skylot/jadx) for Java and
+[apktool](https://apktool.org/) for smali, shown side by side. JADX genuinely
+only processes the one class you clicked; apktool has no equivalent
+single-class mode, so the smali side costs a full (but fast) dex
+disassembly on whichever class you open first.
+
+**Not yet built** — a natural follow-up, not a fundamental limitation:
+- **Dynamic analysis (Frida)** — Frida itself supports Android, but Java
+  method tracing needs its own hook design, separate from `frida-bridge`'s
+  ObjC-specific one.
+
+Android static analysis is available to AI agents too: `mcp-server` exposes
+`upload_apk`, `list_android_scans`, `get_android_manifest`,
+`list_android_classes`, `get_android_class`, `decompile_android_class`,
+`list_android_flutter_functions`, `get_android_flutter_function`, and
+file-browsing tools alongside the iOS set.
+
+## reFlutter (patching Flutter apps)
+
+Flutter compiles Dart to an opaque native snapshot, so the ObjC and DEX class
+browsers show almost nothing for a Flutter app. The **reFlutter** section
+(🦋 in the nav rail, on both the iOS and Android sides) patches the app's
+Flutter engine so you can actually see inside it.
+
+1. Pick a mode:
+   - **Display absolute code offsets (dump.dart)** — the patched build writes a
+     `dump.dart` to its sandbox at launch: the reconstructed Dart
+     library → class → function layout with code offsets. This is the one for
+     reverse engineering.
+   - **Traffic monitoring & interception** — reroutes the app's traffic to a
+     Burp proxy at an IP you provide (port 8083), which also sidesteps TLS
+     pinning for inspection.
+2. Drop an `.ipa` (iOS) or `.apk` (Android). The `reflutter` service downloads
+   the matching pre-patched Flutter engine, swaps it in, and repackages.
+   - **Android only:** leave **"Debug-sign the patched APK"** checked and the
+     service signs + zipaligns the result with `uber-apk-signer`'s debug key,
+     so the download installs directly (`adb install …`) with no extra step.
+3. Download the patched build. If you turned off debug-signing (or it's iOS),
+   it's **unsigned** — re-sign it yourself first (Android:
+   `java -jar uber-apk-signer.jar -a <file>.RE.apk`; iOS: Sideloadly/`codesign`).
+4. Run the signed build on a device you control, pull the `dump.dart` it wrote,
+   and upload it into the **dump.dart viewer** to browse the recovered Dart
+   library/class/function tree (with a filter and the code offsets). Cross-
+   reference those offsets against the binary in the Workbench.
+
+Like the rest of the app, this is for apps you own or are explicitly authorized
+to test — see [Responsible use](#responsible-use).
 
 ## Architecture
 
 ```
-proxy   (Caddy)             — TLS/reverse-proxy, the only port you talk to (8080)
-web     (React + TypeScript)— the SPA
-api     (FastAPI)           — uploads, SQLite persistence, job orchestration
-worker  (Celery)            — the ONLY thing that touches untrusted binaries;
-                               fully network-isolated, never executes them —
-                               extraction, ObjC/Mach-O parsing, r2/Ghidra calls
-redis                        — Celery broker
+proxy           (Caddy)             — TLS/reverse-proxy, the only port you talk to (8080)
+web             (React + TypeScript)— the SPA (iOS + Android, switched in the UI)
+api             (FastAPI)           — uploads, SQLite persistence, job orchestration
+worker          (Celery)            — the ONLY thing that touches untrusted IPAs;
+                                       fully network-isolated, never executes them —
+                                       extraction, ObjC/Mach-O parsing, r2/Ghidra calls
+worker-android  (Celery)            — the Android analog of `worker`, same isolation
+                                       posture — extraction, androguard manifest/DEX
+                                       parsing, JADX decompile, apktool smali
+reflutter       (Celery)            — patches Flutter apps with reFlutter; the ONE
+                                       service with internet egress, because reFlutter
+                                       downloads the matching pre-patched engine from
+                                       GitHub. Patches/repackages only — never executes.
+redis                                — Celery broker (shared by all workers, separate queues)
 ```
 
-`worker` runs on an internal, egress-free Docker network with a read-only
-root filesystem — it parses untrusted Mach-O data but never executes it.
+`worker`/`worker-android` run on an internal, egress-free Docker network with
+a read-only root filesystem — they parse untrusted binaries but never
+execute them. `reflutter` is the deliberate exception: it needs outbound HTTPS
+to fetch the pre-patched Flutter engine, so it sits on its own egress-capable
+network (`egress-net`) while still reaching `redis`/`api` over the internal
+one. It only patches and repackages the uploaded app — it never runs it — and
+its output is unsigned, so you re-sign and install it yourself.
 
 Two more pieces run **outside** Docker, directly on your Mac, and are both
 entirely optional:
@@ -74,19 +271,23 @@ same.
 ## Project layout
 
 ```
-api/            FastAPI backend — routes, models, schemas
-worker/         Celery worker that does the actual static analysis (Docker)
-web/            React + TypeScript frontend
+api/            FastAPI backend — routes, models, schemas (both iOS and Android)
+worker/         Celery worker that does the iOS static analysis (Docker)
+worker-android/ Celery worker that does the Android static analysis (Docker)
+reflutter/      Celery worker that patches Flutter apps with reFlutter (Docker, has egress)
+web/            React + TypeScript frontend (iOS + Android, switched in the UI)
 proxy/          Caddy config (the reverse proxy in front of everything)
-frida-bridge/   Dynamic-analysis worker — runs on your host, not in Docker
-mcp-server/     MCP server — also runs on your host
-docker-compose.yml   Defines proxy/web/api/worker/redis
+frida-bridge/   Dynamic-analysis worker — runs on your host, not in Docker (iOS only)
+mcp-server/     MCP server — also runs on your host (iOS and Android)
+docker-compose.yml   Defines proxy/web/api/worker/worker-android/reflutter/redis
 ```
 
 ## Prerequisites
 
-- **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** —
-  required for everything except dynamic analysis and the MCP server.
+- **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** (or
+  Docker Engine + Compose on Linux) — required for everything except dynamic
+  analysis and the MCP server. The images build and run on both x86-64
+  (amd64) and ARM64 hosts.
 - **macOS** — `frida-bridge` (dynamic analysis) specifically needs macOS for
   USB device access; the rest of the stack is platform-agnostic.
 - **Git**.
@@ -120,9 +321,10 @@ Build and start everything:
 docker compose up -d --build
 ```
 
-First build pulls a handful of base images and compiles `radare2`/`r2ghidra`
-in the `worker` image — expect several minutes the first time, and a
-**1.5–3GB `worker` image**, which is normal for bundled RE tooling.
+First build pulls a handful of base images, compiles `radare2`/`r2ghidra` in
+the `worker` image, and downloads a JDK + JADX + apktool into the
+`worker-android` image — expect several minutes the first time, and
+**1.5–3GB images** for both, which is normal for bundled RE tooling.
 
 ## 2. Verify it's up
 
@@ -134,7 +336,9 @@ curl http://localhost:8080/api/health
 Open **http://localhost:8080** in a browser, upload a test `.ipa` (a
 dev-signed or ad-hoc build — see [Known limitations](#known-limitations) for
 why a straight-from-App-Store one won't work), and confirm it reaches
-`ready` status, then browse its Files/Classes/Functions tabs.
+`ready` status, then browse its Files/Classes/Functions tabs. Switch to
+"🤖 AndroidDeOb" at the top and try the same with a test `.apk` — any APK
+works there, no signing caveat.
 
 If port `8080` (or `8000`/`6379`, which `api`/`redis` also publish to
 `127.0.0.1`) is already used by something else on your machine, Docker will
@@ -145,6 +349,13 @@ fail to start that service — see
 
 Skip this section entirely if you don't need to trace a live app on a
 device — everything above already works without it.
+
+Once you've done the one-time setup below, `./run-host-services.sh` (in the
+project root) starts frida-bridge and/or the MCP server for you — it
+handles the venv/npm/agent-build steps itself on first run, so you don't
+need to repeat the manual commands below every time. Run it with no
+argument for an interactive menu, or `./run-host-services.sh 2` to jump
+straight to frida-bridge only.
 
 ```bash
 cd frida-bridge
@@ -191,7 +402,11 @@ what gets captured, custom scripts, and troubleshooting — are in
 
 ## 4. (Optional) Set up the MCP server
 
-Skip this if you don't use an MCP-compatible AI client.
+Skip this if you don't use an MCP-compatible AI client. `./run-host-services.sh 1`
+(or the interactive menu) handles the one-time venv setup below and starts it
+for you — note your MCP client normally spawns its own instance per its own
+config rather than attaching to a standalone one, so running it this way is
+mainly useful as a quick "does it start cleanly" check.
 
 ```bash
 cd mcp-server
@@ -229,6 +444,14 @@ extracted trees around indefinitely.
   do this by default); the agent deliberately doesn't attempt in-process
   gzip decompression via hand-built native `zlib` bindings, since getting a
   native struct layout wrong risks corrupting the traced process.
+- **JADX output on heavily obfuscated/Kotlin-heavy APKs can be lossy**, same
+  caveat any JADX-based tool carries — it's the same decompiler MobSF and
+  most Android RE workbenches use, not a from-scratch one either.
+- **First open of any class costs a full-dex apktool disassembly pass**
+  (only for the smali half — JADX's `--single-class` mode is genuinely
+  scoped to the one class you clicked). Fast in practice, but every distinct
+  class's first open pays it, since nothing is cached across requests on the
+  worker side — see [Android support](#android-support).
 - Multi-user auth was deliberately deferred — this is a personal/small-team
   tool right now, not a multi-tenant service.
 
@@ -254,7 +477,7 @@ extracted trees around indefinitely.
 ## Responsible use
 
 This is static- and dynamic-analysis tooling in the spirit of MobSF, JADX,
-and Ghidra: point it at IPAs you own, that you built, or that you have
+and Ghidra: point it at IPAs/APKs you own, that you built, or that you have
 explicit authorization to test. The dynamic-analysis feature instruments a
 real, running app on a real device — only do that against apps/devices
 you're authorized to test, and only while you intend a trace to happen.

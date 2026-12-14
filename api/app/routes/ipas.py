@@ -14,7 +14,8 @@ from ..celery_client import enqueue_analyze_ipa, enqueue_cleanup_binary, enqueue
 from ..config import settings
 from ..db import get_db
 from ..fileread import read_member_preview
-from ..models import IPA, Job, FileTreeNode, PlistRecord, ObjCClass, DisasmResult
+from ..models import IPA, Job, FileTreeNode, PlistRecord, ObjCClass, DisasmResult, SymbolEntry
+from ..reflutter_dump import read_flutter_names
 from ..services import get_merged_functions
 from ..schemas import (
     IPAOut,
@@ -109,6 +110,28 @@ def delete_ipa(ipa_id: str, db: Session = Depends(get_db)):
     return None
 
 
+@router.post("/{ipa_id}/reanalyze", response_model=JobOut)
+def reanalyze_ipa(ipa_id: str, db: Session = Depends(get_db)):
+    """Re-runs extraction on an already-uploaded IPA, e.g. to pick up
+    analysis that was added after it was first scanned. The scan stays
+    readable with its old results until the new ones replace them."""
+    ipa = db.get(IPA, ipa_id)
+    if not ipa:
+        raise HTTPException(404, "IPA not found")
+    if not os.path.exists(ipa.storage_path):
+        raise HTTPException(409, "The uploaded .ipa is no longer on disk; upload it again")
+
+    job = Job(ipa_id=ipa.id, phase="extract", status="queued")
+    db.add(job)
+    db.commit()
+
+    task_id = enqueue_analyze_ipa(ipa.id, job.id, ipa.storage_path)
+    job.celery_task_id = task_id
+    db.commit()
+
+    return job
+
+
 @router.get("/{ipa_id}/jobs", response_model=list[JobOut])
 def list_jobs(ipa_id: str, db: Session = Depends(get_db)):
     return db.query(Job).filter(Job.ipa_id == ipa_id).all()
@@ -189,6 +212,25 @@ def get_functions(ipa_id: str, db: Session = Depends(get_db)):
     return [FunctionOut(**f) for f in get_merged_functions(db, ipa_id)]
 
 
+@router.post("/{ipa_id}/functions/flutter-names")
+async def import_flutter_names(ipa_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    names = await read_flutter_names(file)
+    rows = db.query(SymbolEntry.id, SymbolEntry.address).filter(
+        SymbolEntry.ipa_id == ipa_id, SymbolEntry.source == "flutter"
+    )
+    updates = [
+        {"id": row.id, "imported_name": names[row.address]}
+        for row in rows if row.address in names
+    ]
+    if not updates:
+        raise HTTPException(400, "No matching Flutter offsets. Use a dump.dart from this build.")
+    db.bulk_update_mappings(SymbolEntry, updates)
+    # Disassembly results embed function names in both directions of the call graph.
+    db.query(DisasmResult).filter(DisasmResult.ipa_id == ipa_id).delete()
+    db.commit()
+    return {"matched": len(updates), "offsets": len(names)}
+
+
 class DisasmRequest(BaseModel):
     address: int
 
@@ -205,7 +247,12 @@ def request_disasm(ipa_id: str, body: DisasmRequest, db: Session = Depends(get_d
         .first()
     )
     if cached:
-        return DisasmRequestResult(cached=True, result=DisasmOut(**json.loads(cached.data_json)))
+        data = json.loads(cached.data_json)
+        flutter = db.query(SymbolEntry.id).filter_by(
+            ipa_id=ipa_id, address=body.address, source="flutter",
+        ).first()
+        if not flutter or "dart_error" in data:
+            return DisasmRequestResult(cached=True, result=DisasmOut(**data))
 
     job = Job(ipa_id=ipa_id, phase="disasm", status="queued", context_address=body.address)
     db.add(job)

@@ -8,12 +8,17 @@ function hex(n?: number | null): string {
 export default function DisassemblyView({
   result,
   onJumpTo,
+  flutter = false,
 }: {
   result: DisasmResult;
   onJumpTo: (address: number) => void;
+  flutter?: boolean;
 }) {
   const hasDecompiled = !!result.decompiled_code;
-  const [view, setView] = useState<"decompiled" | "assembly">(hasDecompiled ? "decompiled" : "assembly");
+  const showDart = flutter || !!result.dart_code || !!result.dart_error;
+  const [view, setView] = useState<"decompiled" | "assembly" | "dart">(
+    result.dart_code ? "dart" : hasDecompiled ? "decompiled" : "assembly",
+  );
 
   return (
     <div className="file-viewer">
@@ -25,6 +30,10 @@ export default function DisassemblyView({
           </span>
         </div>
         <div className="view-toggle">
+          {showDart && (
+            <button className={`toggle-btn ${view === "dart" ? "active" : ""}`}
+              onClick={() => setView("dart")}>Dart</button>
+          )}
           <button
             className={`toggle-btn ${view === "decompiled" ? "active" : ""}`}
             onClick={() => setView("decompiled")}
@@ -45,6 +54,11 @@ export default function DisassemblyView({
       )}
       {view === "decompiled" && !hasDecompiled && (
         <div className="notice">{result.decompile_error ?? "Decompilation isn't available for this function."}</div>
+      )}
+
+      {view === "dart" && (result.dart_code
+        ? <pre className="code-block disasm-listing">{result.dart_code}</pre>
+        : <div className="notice">{result.dart_error ?? "No Dart body is available for this function."}</div>
       )}
 
       {view === "assembly" && (
@@ -75,8 +89,8 @@ export default function DisassemblyView({
         <div className="xref-col">
           <div className="panel-heading">Called by ({result.callers_in.length})</div>
           <div className="notice small">
-            Direct-call callers only — Objective-C message sends (the majority of calls in this app)
-            dispatch dynamically via objc_msgSend and won't show up here.
+            {flutter ? "Direct calls within this Flutter library only. Dynamic dispatch is omitted."
+              : "Direct calls only. Objective-C messages dispatched via objc_msgSend are omitted."}
           </div>
           {result.callers_in.length === 0 && <div className="empty-hint small">No direct callers found.</div>}
           {result.callers_in.map((c, i) => (

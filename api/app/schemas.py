@@ -36,6 +36,7 @@ class MethodOut(BaseModel):
     selector: str
     type_encoding: Optional[str] = None
     address: Optional[int] = None
+    size: Optional[int] = None
 
 
 class PropertyOut(BaseModel):
@@ -81,9 +82,11 @@ class FilePreviewOut(BaseModel):
 
 
 class FunctionOut(BaseModel):
+    aliases: list[str] = []
     address: int
+    size: Optional[int] = None  # bytes of code, up to the next function start
     name: str
-    source: str  # "objc_method" | "symbol"
+    source: str  # "objc_method" | "symbol" | "flutter"
     class_name: Optional[str] = None
     is_class_method: Optional[bool] = None
 
@@ -116,6 +119,8 @@ class DisasmOut(BaseModel):
     callers_in: list[CallerOut] = []
     decompiled_code: Optional[str] = None
     decompile_error: Optional[str] = None
+    dart_code: Optional[str] = None
+    dart_error: Optional[str] = None
 
 
 class DisasmRequestResult(BaseModel):
@@ -175,17 +180,52 @@ class ClassDiffOut(BaseModel):
     common_total: int = 0
 
 
+class FunctionChangedOut(BaseModel):
+    name: str
+    size_a: int
+    size_b: int
+
+
 class FunctionDiffOut(BaseModel):
     only_in_a: list[str] = []
     only_in_a_total: int = 0
     only_in_b: list[str] = []
     only_in_b_total: int = 0
+    changed: list[FunctionChangedOut] = []  # same name, different code size; biggest difference first
+    changed_total: int = 0
+    larger_in_a_total: int = 0
+    larger_in_b_total: int = 0
     common_total: int = 0
+
+
+class BinaryStatsOut(BaseModel):
+    path: Optional[str] = None
+    file_size: Optional[int] = None
+    text_size: Optional[int] = None  # __TEXT,__text
+    size_source: Optional[str] = None  # "function_starts" | "named_symbols" (sizes are upper bounds)
+    function_count: Optional[int] = None  # every function, named or not
+    unnamed_function_count: Optional[int] = None
+    named_function_count: int = 0
+    named_code_size: int = 0  # bytes of code inside named functions
+
+
+class BinaryRegionOut(BaseModel):
+    name: str  # "__TEXT" or "__TEXT,__text"
+    kind: str  # "segment" | "section"
+    size_a: Optional[int] = None
+    size_b: Optional[int] = None
+
+
+class BinaryDiffOut(BaseModel):
+    a: Optional[BinaryStatsOut] = None  # None: scan predates code-size analysis, needs a re-analyse
+    b: Optional[BinaryStatsOut] = None
+    regions: list[BinaryRegionOut] = []
 
 
 class CompareResponse(BaseModel):
     a: CompareScanRef
     b: CompareScanRef
+    binary: BinaryDiffOut
     files: FileDiffOut
     classes: ClassDiffOut
     functions: FunctionDiffOut
@@ -215,6 +255,19 @@ class StartDynamicRequest(BaseModel):
     duration_secs: int = 30
     custom_script: Optional[str] = None
     device_id: Optional[str] = None
+
+
+class CodeshareResolveRequest(BaseModel):
+    input: str
+
+
+class CodeshareResolveResponse(BaseModel):
+    author: str
+    slug: str
+    project_name: str
+    source: str
+    fingerprint: str
+    url: str
 
 
 class DynamicRunConfigOut(BaseModel):
@@ -268,3 +321,193 @@ class DynamicEventsBatchIn(BaseModel):
 class DynamicCompletePayload(BaseModel):
     success: bool
     error_message: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Android (APK)
+# ---------------------------------------------------------------------------
+
+
+class APKOut(BaseModel):
+    id: str
+    original_filename: str
+    size_bytes: int
+    status: str
+    error_message: Optional[str] = None
+    app_name: Optional[str] = None
+    package_name: Optional[str] = None
+    version_name: Optional[str] = None
+    version_code: Optional[str] = None
+    min_sdk_version: Optional[str] = None
+    target_sdk_version: Optional[str] = None
+    uploaded_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ApkFileTreeNodeOut(BaseModel):
+    path: str
+    name: str
+    kind: str
+    size_bytes: Optional[int] = None
+    mime_guess: Optional[str] = None
+    is_main_binary: bool = False
+    children: list["ApkFileTreeNodeOut"] = []
+
+
+class ManifestOut(BaseModel):
+    parsed: Any
+    warnings: list[str] = []
+
+
+class DexMethodOut(BaseModel):
+    name: str
+    descriptor: Optional[str] = None
+    access_flags: Optional[str] = None
+
+
+class DexFieldOut(BaseModel):
+    name: str
+    descriptor: Optional[str] = None
+    access_flags: Optional[str] = None
+
+
+class DexClassOut(BaseModel):
+    name: str
+    superclass: Optional[str] = None
+    access_flags: Optional[str] = None
+    interfaces: list[str] = []
+    methods: list[DexMethodOut] = []
+    fields: list[DexFieldOut] = []
+
+
+class DexClassesResponse(BaseModel):
+    classes: list[DexClassOut]
+    warnings: list[str] = []
+    # Set when the caller searched/paginated via the classes endpoint. Omitted
+    # (None) for the unfiltered "give me everything" call the web UI makes.
+    total_matches: Optional[int] = None
+    returned_count: Optional[int] = None
+    truncated: bool = False
+
+
+class ClassSourceOut(BaseModel):
+    class_name: str
+    java_code: Optional[str] = None
+    java_error: Optional[str] = None
+    smali_code: Optional[str] = None
+    smali_error: Optional[str] = None
+    truncated: bool = False
+
+
+class ClassSourceRequestResult(BaseModel):
+    cached: bool
+    result: Optional[ClassSourceOut] = None
+    job_id: Optional[str] = None
+
+
+class AndroidJobOut(BaseModel):
+    id: str
+    apk_id: str
+    phase: str
+    status: str
+    progress_pct: int
+    message: Optional[str] = None
+    error_message: Optional[str] = None
+    context_class_name: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ApkCompareScanRef(BaseModel):
+    id: str
+    filename: str
+
+
+class DexClassSummaryOut(BaseModel):
+    name: str
+    superclass: Optional[str] = None
+    method_count: int = 0
+    field_count: int = 0
+
+
+class DexClassChangedOut(BaseModel):
+    name: str
+    a: DexClassSummaryOut
+    b: DexClassSummaryOut
+
+
+class DexClassDiffOut(BaseModel):
+    only_in_a: list[DexClassSummaryOut] = []
+    only_in_a_total: int = 0
+    only_in_b: list[DexClassSummaryOut] = []
+    only_in_b_total: int = 0
+    changed: list[DexClassChangedOut] = []
+    changed_total: int = 0
+    common_total: int = 0
+
+
+class ApkCompareResponse(BaseModel):
+    a: ApkCompareScanRef
+    b: ApkCompareScanRef
+    files: FileDiffOut
+    classes: DexClassDiffOut
+
+
+# ---------------------------------------------------------------------------
+# reFlutter
+# ---------------------------------------------------------------------------
+
+
+class ReflutterJobOut(BaseModel):
+    id: str
+    platform: str
+    original_filename: str
+    size_bytes: int
+    mode: str
+    proxy_ip: Optional[str] = None
+    sign_requested: bool = False
+    signed: bool = False
+    status: str
+    progress_pct: int
+    message: Optional[str] = None
+    error_message: Optional[str] = None
+    output_log: Optional[str] = None
+    snapshot_hash: Optional[str] = None
+    artifact_filename: Optional[str] = None
+    has_artifact: bool = False
+    created_at: datetime
+    finished_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class DumpDartOut(BaseModel):
+    id: str
+    reflutter_job_id: Optional[str] = None
+    original_filename: str
+    size_bytes: int
+    parsed: Any
+    created_at: datetime
+
+
+class ReflutterCompletePayload(BaseModel):
+    success: bool
+    error_message: Optional[str] = None
+    output_log: Optional[str] = None
+    snapshot_hash: Optional[str] = None
+    artifact_path: Optional[str] = None
+    artifact_filename: Optional[str] = None
+    signed: bool = False
+
+
+class DumpDartSummaryOut(BaseModel):
+    id: str
+    reflutter_job_id: Optional[str] = None
+    original_filename: str
+    size_bytes: int
+    stats: Any
+    created_at: datetime

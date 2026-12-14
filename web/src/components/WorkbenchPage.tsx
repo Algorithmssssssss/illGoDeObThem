@@ -1,3 +1,4 @@
+import Divider from "./Divider";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   DisasmResult,
@@ -20,9 +21,11 @@ import {
   jobSocketUrl,
   listJobs,
   requestDisasm,
+  uploadIpa,
 } from "../api";
+import { WorkbenchTarget } from "../jump";
 import UploadForm from "./UploadForm";
-import FileTree from "./FileTree";
+import FileTree, { flattenFiles } from "./FileTree";
 import PlistViewer from "./PlistViewer";
 import FileViewer from "./FileViewer";
 import ClassBrowser from "./ClassBrowser";
@@ -44,13 +47,17 @@ export default function WorkbenchPage({
   selectedIpaId,
   onSelectIpa,
   onIpasChanged,
+  jumpTarget,
+  onJumpDone,
 }: {
   ipas: IPA[];
   selectedIpaId: string | null;
   onSelectIpa: (id: string | null) => void;
   onIpasChanged: () => void;
+  jumpTarget: WorkbenchTarget | null;
+  onJumpDone: () => void;
 }) {
-  const [selectedIpa, setSelectedIpa] = useState<IPA | null>(null);
+  const selectedIpa = ipas.find((i) => i.id === selectedIpaId) ?? null;
   const [job, setJob] = useState<Job | null>(null);
   const [tree, setTree] = useState<FileTreeNode[]>([]);
   const [plists, setPlists] = useState<PlistEntry[]>([]);
@@ -103,7 +110,6 @@ export default function WorkbenchPage({
 
     async function init() {
       const ipa = ipas.find((i) => i.id === selectedIpaId) ?? null;
-      setSelectedIpa(ipa);
 
       if (ipa?.status === "ready") {
         loadResults(selectedIpaId!);
@@ -274,6 +280,34 @@ export default function WorkbenchPage({
     setSelectedFunctionAddress(address);
   }
 
+  // A jump from the Compare page arrives before this scan's data does (the
+  // page mounts fresh on the view switch), so wait for the list the target
+  // lives in, then open it exactly as a click on that row would.
+  useEffect(() => {
+    if (!jumpTarget) return;
+    if (jumpTarget.kind === "file") {
+      if (tree.length === 0) return;
+      const node = flattenFiles(tree).find((n) => n.path === jumpTarget.path);
+      if (node) {
+        setTab("files");
+        setSelectedNode(node);
+      }
+    } else if (jumpTarget.kind === "class") {
+      if (classes.length === 0) return;
+      const cls = classes.find((c) => c.name === jumpTarget.name);
+      if (cls) {
+        setTab("classes");
+        setSelectedClass(cls);
+      }
+    } else {
+      if (functions.length === 0) return;
+      const fn = functions.find((f) => f.name === jumpTarget.name);
+      if (fn) jumpToAddress(fn.address);
+    }
+    onJumpDone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpTarget, tree, classes, functions]);
+
   async function handleDeleteIpa(ipa: IPA, e: MouseEvent) {
     e.stopPropagation();
     if (!window.confirm(`Delete "${ipa.original_filename}" and all of its analysis data? This can't be undone.`)) {
@@ -294,6 +328,9 @@ export default function WorkbenchPage({
     <>
       <aside className="scan-sidebar">
         <UploadForm
+          accept=".ipa"
+          label="Drop an .ipa"
+          uploadFn={uploadIpa}
           onUploaded={(ipa) => {
             onIpasChanged();
             onSelectIpa(ipa.id);
@@ -326,6 +363,7 @@ export default function WorkbenchPage({
           {ipas.length === 0 && <div className="empty-hint small">No scans yet.</div>}
         </div>
       </aside>
+      <Divider kind="scan" />
 
       <div className="content">
         {!selectedIpaId && (
@@ -386,6 +424,7 @@ export default function WorkbenchPage({
                   <div className="panel-heading">Bundle contents</div>
                   <FileTree nodes={tree} onSelect={setSelectedNode} selectedPath={selectedNode?.path ?? null} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {!selectedNode && infoPlist && <PlistViewer title="Info.plist" data={infoPlist.parsed} />}
                   {!selectedNode && !infoPlist && (
@@ -439,6 +478,7 @@ export default function WorkbenchPage({
                 <div className="panel tree-panel">
                   <ClassBrowser classes={classes} selected={selectedClass?.name ?? null} onSelect={setSelectedClass} />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {classWarnings.length > 0 && (
                     <div className="notice">{classWarnings.join(" ")}</div>
@@ -463,11 +503,15 @@ export default function WorkbenchPage({
               <div className="workspace">
                 <div className="panel tree-panel">
                   <FunctionBrowser
+                    key={selectedIpaId}
+                    scanId={selectedIpaId}
+                    onImported={setFunctions}
                     functions={functions}
                     selectedAddress={selectedFunctionAddress}
                     onSelect={(fn) => setSelectedFunctionAddress(fn.address)}
                   />
                 </div>
+                <Divider kind="browser" />
                 <div className="panel detail-panel">
                   {selectedFunctionAddress == null && (
                     <div className="empty-state">
@@ -487,7 +531,7 @@ export default function WorkbenchPage({
                   )}
                   {disasmError && <div className="error-text">{disasmError}</div>}
                   {disasmResult && !disasmLoading && (
-                    <DisassemblyView result={disasmResult} onJumpTo={jumpToAddress} />
+                    <DisassemblyView key={disasmResult.address} result={disasmResult} onJumpTo={jumpToAddress} />
                   )}
                 </div>
               </div>

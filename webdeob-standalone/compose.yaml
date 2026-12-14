@@ -1,0 +1,25 @@
+services:
+  webdeob:
+    build: .
+    ports:
+      - "127.0.0.1:${WEBDEOB_PORT:-8080}:8080"
+    environment:
+      DATABASE_PATH: /data/webdeob.db
+      WEBDEOB_INTERNAL_HOSTS: "${WEBDEOB_INTERNAL_HOSTS:-}"
+      WEBDEOB_INTERNAL_NETWORKS: "${WEBDEOB_INTERNAL_NETWORKS:-}"
+    volumes:
+      - captures:/data
+    restart: unless-stopped
+
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    environment:
+      WEBDEOB_API_BASE: http://webdeob:8080/api
+    depends_on:
+      - webdeob
+
+volumes:
+  captures:

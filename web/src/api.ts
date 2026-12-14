@@ -81,9 +81,11 @@ export interface ObjCClassesResponse {
 }
 
 export interface FunctionEntry {
+  aliases?: string[];
   address: number;
+  size?: number | null;
   name: string;
-  source: "objc_method" | "symbol";
+  source: "objc_method" | "symbol" | "flutter";
   class_name?: string | null;
   is_class_method?: boolean | null;
 }
@@ -116,6 +118,8 @@ export interface DisasmResult {
   callers_in: CallerIn[];
   decompiled_code?: string | null;
   decompile_error?: string | null;
+  dart_code?: string | null;
+  dart_error?: string | null;
 }
 
 export interface DisasmRequestResult {
@@ -158,6 +162,10 @@ export async function getPlists(id: string): Promise<PlistEntry[]> {
   return json(await fetch(`${API_BASE}/ipas/${id}/plists`));
 }
 
+export async function reanalyzeIpa(id: string): Promise<Job> {
+  return json(await fetch(`${API_BASE}/ipas/${id}/reanalyze`, { method: "POST" }));
+}
+
 export async function listJobs(id: string): Promise<Job[]> {
   return json(await fetch(`${API_BASE}/ipas/${id}/jobs`));
 }
@@ -168,6 +176,18 @@ export async function getClasses(id: string): Promise<ObjCClassesResponse> {
 
 export async function getFunctions(id: string): Promise<FunctionEntry[]> {
   return json(await fetch(`${API_BASE}/ipas/${id}/functions`));
+}
+
+export async function importFlutterNames(id: string, file: File, member?: string): Promise<{ matched: number; offsets: number }> {
+  const body = new FormData();
+  body.append("file", file);
+  const path = member ? `apks/${id}/functions/flutter-names?member=${encodeURIComponent(member)}` : `ipas/${id}/functions/flutter-names`;
+  const response = await fetch(`${API_BASE}/${path}`, { method: "POST", body });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.detail || "Could not import Flutter names.");
+  }
+  return response.json();
 }
 
 export async function requestDisasm(id: string, address: number): Promise<DisasmRequestResult> {
@@ -273,17 +293,52 @@ export interface ClassDiff {
   common_total: number;
 }
 
+export interface FunctionChanged {
+  name: string;
+  size_a: number;
+  size_b: number;
+}
+
 export interface FunctionDiff {
   only_in_a: string[];
   only_in_a_total: number;
   only_in_b: string[];
   only_in_b_total: number;
+  changed: FunctionChanged[];
+  changed_total: number;
+  larger_in_a_total: number;
+  larger_in_b_total: number;
   common_total: number;
+}
+
+export interface BinaryStats {
+  path?: string | null;
+  file_size?: number | null;
+  text_size?: number | null;
+  size_source?: "function_starts" | "named_symbols" | string | null;
+  function_count?: number | null;
+  unnamed_function_count?: number | null;
+  named_function_count: number;
+  named_code_size: number;
+}
+
+export interface BinaryRegion {
+  name: string;
+  kind: "segment" | "section";
+  size_a?: number | null;
+  size_b?: number | null;
+}
+
+export interface BinaryDiff {
+  a?: BinaryStats | null;
+  b?: BinaryStats | null;
+  regions: BinaryRegion[];
 }
 
 export interface CompareResult {
   a: CompareScanRef;
   b: CompareScanRef;
+  binary: BinaryDiff;
   files: FileDiff;
   classes: ClassDiff;
   functions: FunctionDiff;
@@ -340,6 +395,25 @@ export async function startDynamicTrace(ipaId: string, body: StartDynamicRequest
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    })
+  );
+}
+
+export interface CodeshareResolveResult {
+  author: string;
+  slug: string;
+  project_name: string;
+  source: string;
+  fingerprint: string;
+  url: string;
+}
+
+export async function resolveCodeshareScript(input: string): Promise<CodeshareResolveResult> {
+  return json(
+    await fetch(`${API_BASE}/codeshare/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input }),
     })
   );
 }
