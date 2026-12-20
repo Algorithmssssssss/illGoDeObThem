@@ -2,7 +2,8 @@
 (Claude Code, Claude Desktop, etc.) upload an .ipa or .apk to the analysis
 stack and query its file tree, classes, functions, manifest, and — most
 importantly — decompiled code (Ghidra pseudo-C on iOS, JADX Java + apktool
-smali on Android), so the model can reason about what the app actually does.
+smali on Android), so the model can reason about what the app actually does. The USB log tools
+can also record and search iPhone app logs through the local host bridge.
 
 Runs directly on the host (not inside Docker) over the stdio transport, and
 talks to the already-running docker-compose stack's public API port. Start
@@ -22,6 +23,11 @@ import requests
 from mcp.server.mcpserver import MCPServer
 
 from webdeob_tools import register_webdeob_tools
+from iphone_log_tools import register_iphone_log_tools
+from macho_tools import register_macho_tools
+from crash_triage import register_crash_triage_tools
+from installed_app_tools import register_installed_app_tools
+from crash_investigation import register_crash_investigation_tools
 
 API_BASE = os.environ.get("IOSDEOB_API_BASE", "http://localhost:8080/api")
 DEFAULT_LIST_LIMIT = 50
@@ -43,10 +49,24 @@ mcp = MCPServer(
         "JADX Java + apktool smali decompilation: upload_apk -> "
         "list_android_classes/get_android_manifest -> get_android_class -> "
         "decompile_android_class. Use the *_android_* / apk tools for .apk scans and "
-        "the iOS-named tools for .ipa scans; the two sets are separate because the "
+        "the iOS-named tools for .ipa scans. Use list_macho_members, get_macho_info and inspect_code_signature "
+        "to inspect the architecture, UUID, exact hashes and signing metadata of any uploaded Mach-O member. "
+        "For an embedded framework, dylib or extension, pass its member path to list_functions and get_function_detail; "
+        "reuse the returned architecture and slice_offset with its image VM address so analyses stay scoped to that binary. "
+        "The two sets are separate because the "
         "underlying analyzers and output formats differ. WebDeOb tools read saved captures and "
-        "report on API references, runtime requests, and possible credential exposures. Only static analysis is "
-        "performed; nothing is ever executed. FairPlay-encrypted (straight-from-App-"
+        "report on API references, runtime requests, and possible credential exposures. "
+        "For an automated crash investigation, use investigate_ios_crash(bundle_id=...) first; tell the user to open the app when it returns a capture_id, then call the same tool with capture_id until it completes. "
+        "For a request to capture an iPhone app's logs by bundle ID, call start_iphone_log_capture first, "
+        "tell the user to open the app once the capture is active, then call search_iphone_logs with wait_seconds=20 and repeat if needed. "
+        "For previous iPhone logs, use list_iphone_log_captures with the bundle ID and search the requested capture ID. "
+        "Search errors and nearby unfiltered log entries for evidence. If the app crashes, use triage_ios_crash with the capture ID "
+        "to select the matching report, find the uploaded IPA by exact Mach-O UUID, resolve its faulting function and decompile relevant code. "
+        "Use compare_installed_app to compare the USB-installed binary against an uploaded IPA when device filesystem access is available. "
+        "For a local .ips/.crash file, triage_ios_crash accepts report_path. Stop_iphone_log_capture once reproduction is complete if it is still running. "
+        "Use the observed log evidence to explain likely causes; do not invent a cause if nothing was captured. "
+        "Static uploads are analyzed without executing them, and log collection only observes the user's USB device. "
+        "FairPlay-encrypted (straight-from-App-"
         "Store) IPAs won't parse correctly — use a dev-signed/ad-hoc/decrypted build."
     ),
 )
@@ -270,22 +290,66 @@ def get_class(ipa_id: str, class_name: str) -> dict:
     return {"error": f"Class {class_name!r} not found in this scan."}
 
 
+def _member_analysis(ipa_id: str, body: dict, params: dict, deadline: float) -> dict:
+    endpoint = f"{API_BASE}/ipas/{quote(ipa_id, safe='')}/macho-analysis"
+    job_id = None
+    while time.monotonic() < deadline:
+        try:
+            timeout = min(30, max(1, deadline - time.monotonic()))
+            if job_id is None:
+                response = requests.post(endpoint, json=body, params=params, timeout=timeout)
+            else:
+                response = requests.get(f"{endpoint}/{job_id}", params=params, timeout=timeout)
+            if not response.ok:
+                try:
+                    error = response.json().get("detail")
+                except ValueError:
+                    error = None
+                return {"error": error or f"Mach-O analysis API returned HTTP {response.status_code}"}
+            state = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            return {"error": f"Could not read Mach-O member analysis: {exc}"}
+        if state.get("status") == "done":
+            return state["result"]
+        if state.get("status") == "failed":
+            return {"error": state.get("error") or "Mach-O member analysis failed", "job_id": state.get("job_id")}
+        job_id = state.get("job_id")
+        if not job_id:
+            return {"error": "Failed to enqueue Mach-O member analysis"}
+        time.sleep(1)
+    return {"error": "Timed out waiting for Mach-O member analysis; repeat the request to read the cached result when ready.", "job_id": job_id}
+
+
 @mcp.tool()
 @_not_found_returns("Scan not found.")
-def list_functions(ipa_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT) -> dict:
-    """Search known functions by (substring, case-insensitive) name — covers every
-    Objective-C method (formatted like -[ClassName selector:]) plus named C
-    symbols and Flutter AOT entries from App.framework. Dart names and aliases
-    are read from snapshot metadata when present. Functions
-    with no retained symbol and no ObjC metadata won't appear here, but can still
-    be reached by address via get_function_detail if you find their address some
-    other way (e.g. as a call target inside another function's disassembly)."""
+def list_functions(ipa_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT,
+                   member: str | None = None, architecture: str | None = None, slice_offset: int | None = None,
+                   offset: int = 0, timeout_seconds: int = 90, retry: bool = False) -> dict:
+    """Search functions by name (case-insensitive). With no member or architecture,
+    retain the existing main executable and Flutter scan index. Specify a Mach-O
+    archive member from list_macho_members (or a path relative to the main .app)
+    to analyze an embedded framework, dylib, or extension lazily, including
+    symbols, Objective-C methods and unnamed LC_FUNCTION_STARTS entries. Select
+    architecture or slice_offset to target a particular universal slice. The
+    returned addresses are that specific image's unslid Mach-O VM addresses;
+    reuse the returned member, architecture and slice_offset for decompilation.
+    Use offset/next_offset for pagination and retry=True to retry a failed index.
+    """
+    if member is not None or architecture is not None or slice_offset is not None:
+        return _member_analysis(ipa_id, {"member": member, "architecture": architecture, "slice_offset": slice_offset,
+                                        "retry": retry},
+                                {"query": query or "", "limit": max(1, min(limit, MAX_LIST_LIMIT)), "offset": max(0, offset)},
+                                time.monotonic() + max(1, timeout_seconds))
     functions = _get(f"/ipas/{ipa_id}/functions")
     if query:
         q = query.lower()
         functions = [f for f in functions if q in f["name"].lower()
                      or any(q in alias.lower() for alias in f.get("aliases", []))]
-    return _paginate(functions, limit)
+    offset = max(0, offset)
+    page = _paginate(functions[offset:], limit)
+    page.update(total_matches=len(functions), offset=offset,
+                next_offset=offset + page["returned_count"] if offset + page["returned_count"] < len(functions) else None)
+    return page
 
 
 @mcp.tool()
@@ -295,25 +359,39 @@ def get_function_detail(
     address: int,
     include_assembly: bool = False,
     timeout_seconds: int = 90,
+    member: str | None = None,
+    architecture: str | None = None,
+    slice_offset: int | None = None,
+    retry: bool = False,
 ) -> dict:
-    """Disassemble and decompile one function by address (from list_functions,
-    get_class's method addresses, or a calls_out/callers_in address from a
-    previous get_function_detail call). Runs radare2 + the Ghidra decompiler
-    on demand for just this function (fast — a couple of seconds even on huge
-    binaries) and caches the result, so repeat calls for the same address are
-    instant.
+    """Disassemble and decompile a function using radare2 and Ghidra. Pass the
+    member, architecture and slice_offset returned by list_functions to analyze
+    an embedded framework, dylib, extension, or exact main executable slice.
+    An address within an indexed function resolves to its start; member and
+    architecture isolate caches and caller names even when addresses overlap.
+    Without member/architecture/slice_offset, the legacy main and Flutter
+    disassembly path remains available. Addresses are unslid image VM addresses.
 
-    Returns: name, size, signature, decompiled_code (Ghidra's pseudo-C — this is
-    the main thing to read to understand what the function does), calls_out
-    (direct calls this function makes, with resolved names where known),
-    callers_in (direct callers found by scanning for BL instructions — this
-    misses Objective-C message sends, i.e. most ObjC-to-ObjC calls, since those
-    dispatch dynamically via objc_msgSend rather than a direct branch).
-
-    Set include_assembly=True to also get the raw ARM64 instruction listing
-    (omitted by default since decompiled_code is usually what you actually want
-    and the raw listing can be long).
+    Returns name, size, signature, decompiled_code, calls_out and callers_in.
+    Set include_assembly=True for the instruction listing. For an embedded
+    member, retry=True retries a failed analysis. Direct caller scanning covers
+    ARM64 direct branches; indirect calls are not resolved by that scan.
     """
+    if member is not None or architecture is not None or slice_offset is not None:
+        deadline = time.monotonic() + max(1, timeout_seconds)
+        selection = {"member": member, "architecture": architecture, "slice_offset": slice_offset, "retry": retry}
+        # Index first so a raw address inside a stripped function and names in
+        # its call graph are resolved against the selected image.
+        index = _member_analysis(ipa_id, selection, {"limit": 1}, deadline)
+        if "error" in index:
+            return index
+        result = _member_analysis(ipa_id, {"member": index["member"], "architecture": index["architecture"],
+                                           "slice_offset": index["slice_offset"], "address": address, "retry": retry}, {}, deadline)
+        if "error" not in result:
+            result["requested_address"] = address
+            if not include_assembly:
+                result.pop("ops", None)
+        return result
     body = _post(f"/ipas/{ipa_id}/disasm", json={"address": address})
 
     if body.get("cached") and body.get("result"):
@@ -583,6 +661,11 @@ def get_android_flutter_function(apk_id: str, member: str, address: int, include
 
 
 register_webdeob_tools(mcp, API_BASE)
+register_iphone_log_tools(mcp)
+register_macho_tools(mcp, API_BASE)
+triage_crash = register_crash_triage_tools(mcp, API_BASE, _member_analysis)
+compare_app = register_installed_app_tools(mcp, API_BASE)
+register_crash_investigation_tools(mcp, triage_crash, compare_app)
 
 
 if __name__ == "__main__":

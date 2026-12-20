@@ -5,3 +5,5 @@ celery[redis]==5.4.0
 # requires redis-py >=6.1 while celery 5.4 pins redis <6.
 kombu==5.4.0
 requests==2.32.3
+# Shared Mach-O code signature inspection (CMS certificates).
+cryptography==50.0.1

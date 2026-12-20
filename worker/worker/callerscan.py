@@ -17,10 +17,10 @@ BL_TOP6 = 0b100101
 
 
 def find_callers(data: bytes, slice_offset: int, target_vmaddr: int) -> list[int]:
-    img = MachOImage(data, slice_offset)
+    img = MachOImage(data, slice_offset, parse_fixups=False)
     text_section = None
     for seg in img.segments:
-        if seg.name == "__TEXT":
+        if seg.name in ("__TEXT", "__TEXT_EXEC"):
             for sec in seg.sections:
                 if sec.sectname == "__text":
                     text_section = sec

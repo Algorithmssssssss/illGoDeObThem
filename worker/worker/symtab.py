@@ -36,10 +36,10 @@ def _find_symtab_command(data: bytes, base: int) -> tuple[int, int, int, int] | 
 def extract_code_symbols(data: bytes, slice_offset: int = 0) -> list[dict]:
     """Returns [{name, address}], limited to symbols that fall inside a
     __TEXT,__text section (i.e. actual code, not data/globals)."""
-    img = MachOImage(data, slice_offset)
+    img = MachOImage(data, slice_offset, parse_fixups=False)
     text_section = None
     for seg in img.segments:
-        if seg.name == "__TEXT":
+        if seg.name in ("__TEXT", "__TEXT_EXEC"):
             for sec in seg.sections:
                 if sec.sectname == "__text":
                     text_section = sec
@@ -50,14 +50,17 @@ def extract_code_symbols(data: bytes, slice_offset: int = 0) -> list[dict]:
     symtab_loc = _find_symtab_command(data, slice_offset)
     if symtab_loc is None:
         return []
-    symoff, nsyms, stroff, _strsize = symtab_loc
+    symoff, nsyms, stroff, strsize = symtab_loc
+    if symoff + nsyms * NLIST_64_SIZE > len(data) or stroff + strsize > len(data):
+        raise ValueError("Mach-O symbol or string table exceeds file bounds")
+    endian = "<" if data[slice_offset:slice_offset + 4] == b"\xcf\xfa\xed\xfe" else ">"
 
     symbols = []
     for i in range(nsyms):
         entry_off = symoff + i * NLIST_64_SIZE
         if entry_off + NLIST_64_SIZE > len(data):
             break
-        n_strx, n_type, _n_sect, _n_desc, n_value = struct.unpack_from("<IBBHQ", data, entry_off)
+        n_strx, n_type, _n_sect, _n_desc, n_value = struct.unpack_from(endian + "IBBHQ", data, entry_off)
 
         if n_type & N_STAB:
             continue  # debugging symbol
@@ -66,8 +69,10 @@ def extract_code_symbols(data: bytes, slice_offset: int = 0) -> list[dict]:
         if not (text_section.addr <= n_value < text_section.addr + text_section.size):
             continue  # not code
 
+        if n_strx >= strsize:
+            continue
         name_off = stroff + n_strx
-        end = data.find(b"\x00", name_off)
+        end = data.find(b"\x00", name_off, stroff + strsize)
         if end == -1:
             continue
         name = data[name_off:end].decode("utf-8", "replace")

@@ -1,9 +1,11 @@
-export type Platform = "ios" | "android" | "web";
+export type Platform = "ios" | "android" | "web" | "agent" | "logs";
 
 const platforms: { id: Platform; icon: string; label: string }[] = [
   { id: "android", icon: "🤖", label: "AndroidDeOb" },
   { id: "ios", icon: "🍎", label: "iOSDeOb" },
   { id: "web", icon: "🌐", label: "WebDeOb" },
+  { id: "logs", icon: "▤", label: "iOS Logs" },
+  { id: "agent", icon: "✦", label: "Agentic Analysis" },
 ];
 
 export default function PlatformSwitch({

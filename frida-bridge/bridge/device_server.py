@@ -6,9 +6,8 @@ thread inside the same process as the Celery worker (started from
 celery_app.py) so it shares one frida.DeviceManager with the actual trace
 runner — a remote device added here is the same one runner.py sees.
 
-No auth: binds to 127.0.0.1 only, and the worst a caller can do is list or
-register/deregister Frida devices — nothing that touches app data or starts
-a trace by itself.
+Binds to 127.0.0.1 only. The Frida device-picker retains its existing CORS
+behavior, while iphone_logs manages origin checks for device log access.
 """
 
 import json
@@ -16,7 +15,7 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import device_manager
+from . import device_manager, iphone_logs
 
 PORT = int(os.environ.get("DEVICE_SERVER_PORT", "5577"))
 
@@ -41,6 +40,8 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length))
 
     def do_OPTIONS(self):
+        if iphone_logs.handle(self):
+            return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
@@ -48,6 +49,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if iphone_logs.handle(self):
+            return
         if self.path == "/devices":
             try:
                 self._send_json(200, {"devices": device_manager.list_devices()})
@@ -57,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if iphone_logs.handle(self):
+            return
         if self.path == "/devices/remote":
             try:
                 body = self._read_json_body()

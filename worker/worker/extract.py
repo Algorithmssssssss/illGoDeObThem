@@ -100,7 +100,7 @@ def analyze(ipa_id: str, storage_path: str, progress: ProgressFn) -> dict:
 
                 progress(65, "Parsing Objective-C class metadata", "extract")
                 try:
-                    objc_result = extract_objc_classes(binary_data, slice_offset)
+                    objc_result = extract_objc_classes(binary_data, slice_offset, slice_size=slice_size)
                     objc_classes = objc_result["classes"]
                     objc_warnings = objc_result["warnings"]
                 except Exception as exc:

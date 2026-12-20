@@ -1382,11 +1382,107 @@ body {
   cursor: pointer;
 }
 .layout-controls button:hover { background: var(--accent-soft); color: var(--text); }
-@media (max-width: 620px) {
+@media (max-width: 750px) {
   .platform-bar { height: auto; min-height: 40px; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding: 3px 8px; }
   .layout-controls { position: static; }
   .platform-switch-btn { padding-inline: 8px; }
 }
+@media (max-width: 470px) {
+  .platform-switch { flex-wrap: wrap; justify-content: center; border-radius: var(--radius); }
+}
+
+/* Agentic Analysis */
+.agent-analysis {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(12px, 2vw, 28px);
+}
+.agent-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 285px) minmax(0, 1fr);
+  gap: var(--sp-4);
+  height: 100%;
+  min-height: 480px;
+  max-width: 1250px;
+  margin: 0 auto;
+}
+.agent-settings { display: grid; align-content: start; gap: var(--sp-4); }
+.agent-card, .agent-chat {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+.agent-card { padding: var(--sp-4); }
+.agent-card-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.agent-card-heading > div { min-width: 0; }
+.agent-card h2, .agent-chat h2, .agent-empty h3 { margin: 0; font-size: var(--fs-heading); }
+.agent-card legend { padding: 0 5px; font-size: var(--fs-heading); font-weight: 600; }
+.agent-card label, .agent-composer label {
+  display: block;
+  margin: var(--sp-3) 0 var(--sp-1);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+.agent-card label:first-of-type { margin-top: var(--sp-2); }
+.agent-card .agent-direct { display: flex; align-items: center; gap: var(--sp-2); }
+.agent-card .agent-direct input { width: auto; margin: 0; accent-color: var(--accent); }
+.agent-provider-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.agent-card input, .agent-card select, .agent-composer textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--bg-sunken);
+  color-scheme: dark;
+  font: inherit;
+  font-size: var(--fs-body);
+}
+.agent-card input:focus-visible, .agent-card select:focus-visible, .agent-composer textarea:focus-visible, .agent-analysis .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.agent-card p, .agent-chat-header p, .agent-empty p, .agent-status {
+  margin: var(--sp-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agent-chat { display: flex; flex-direction: column; min-height: 0; }
+.agent-chat-header { padding: var(--sp-4); border-bottom: 1px solid var(--border); }
+.agent-chat-header p { margin-top: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-messages { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; gap: var(--sp-3); padding: var(--sp-4); }
+.agent-empty { width: min(100%, 370px); margin: auto; text-align: center; }
+.agent-message {
+  flex-shrink: 0;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+.agent-message.agent-user { align-self: flex-end; max-width: 82%; background: var(--accent-soft); }
+.agent-message header { margin-bottom: var(--sp-2); font-size: var(--fs-caption); font-weight: 600; color: var(--text-muted); }
+.agent-message-text { font-size: var(--fs-emph); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-message footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); color: var(--text-muted); font-size: var(--fs-caption); }
+.agent-composer { border-top: 1px solid var(--border); padding: 0 var(--sp-4) var(--sp-4); }
+.agent-composer textarea { display: block; resize: vertical; min-height: 65px; max-height: 135px; }
+.agent-composer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-2); }
+.agent-send { background: var(--accent-soft); border-color: var(--accent-dim); }
+.agent-analysis .btn:disabled { cursor: default; opacity: .55; }
+.agent-analysis .agent-error { color: var(--red); font-size: var(--fs-body); }
+@media (max-width: 700px) {
+  .agent-layout { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .agent-chat { min-height: 500px; }
+  .agent-messages { min-height: 225px; max-height: 60vh; }
+  .agent-chat-header { flex-wrap: wrap; }
+}
+
 .divider {
   display: grid;
   place-items: center;
@@ -1484,3 +1580,38 @@ body {
 }
 
 .webdeob-json-preview { max-height: 340px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* iPhone USB log console */
+.iphone-logs { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; overflow: auto; }
+.iphone-logs-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.iphone-logs-header h1 { font-size: var(--fs-title); margin: 0 0 5px; }
+.iphone-logs-header p { font-size: var(--fs-body); color: var(--text-muted); margin: 0; }
+.iphone-log-status { display: flex; align-items: center; gap: 7px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 20px; padding: 6px 12px; font-size: var(--fs-caption); white-space: nowrap; }
+.iphone-log-status.live { color: var(--green); background: var(--green-soft); }
+.iphone-log-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.iphone-log-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; }
+.iphone-log-controls label { display: flex; flex-direction: column; gap: 5px; color: var(--text-muted); font-size: var(--fs-caption); }
+.iphone-log-controls input:not([type=checkbox]), .iphone-log-controls select { color: var(--text); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; min-width: 0; }
+.iphone-log-controls select { max-width: min(100%, 360px); }
+.iphone-log-controls .btn { min-height: 32px; white-space: nowrap; }
+.iphone-log-query { flex: 1; min-width: 210px; }
+.iphone-log-controls .iphone-log-check { display: flex; flex-direction: row; align-items: center; align-self: end; min-height: 32px; white-space: nowrap; }
+.iphone-log-count { display: flex; justify-content: space-between; gap: 8px; color: var(--text-muted); font-size: var(--fs-caption); }
+.iphone-log-output { flex: 1; min-height: 220px; overflow: auto; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.iphone-log-output > div { border-bottom: 1px solid rgba(255,255,255,.025); }
+.iphone-log-output .iphone-log-issue { color: var(--amber); background: var(--amber-soft); }
+.iphone-log-empty { padding: 24px; color: var(--text-faint); text-align: center; }
+.iphone-log-error { border: 1px solid var(--red); background: var(--red-soft); color: var(--red); padding: 9px 12px; border-radius: var(--radius-sm); font-size: var(--fs-body); }
+.iphone-log-hint { align-self: center; font-size: var(--fs-caption); color: var(--text-muted); }
+.iphone-log-inspector { flex-shrink: 0; border: 1px solid var(--border); background: var(--bg-raised); border-radius: var(--radius-sm); padding: 10px; }
+.iphone-log-inspector pre { overflow: auto; max-height: 30vh; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }
+.iphone-log-apps { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.iphone-log-apps label { display: flex; flex-direction: column; gap: 5px; color: var(--text-muted); font-size: var(--fs-caption); }
+.iphone-log-apps select { min-width: 0; max-width: min(100%, 360px); color: var(--text); background: var(--bg-sunken); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px; font: inherit; }
+.iphone-log-app-info { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.iphone-log-app-info strong { font-weight: 600; }
+.iphone-log-app-info strong span { font-size: var(--fs-caption); color: var(--text-muted); font-weight: 400; }
+.iphone-log-app-info .iphone-log-hint { align-self: start; }
+.iphone-log-count { align-items: center; flex-wrap: wrap; }
+.iphone-log-pagination { display: flex; align-items: center; gap: 6px; }
+.iphone-log-pagination .btn { padding: 4px 8px; }

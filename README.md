@@ -62,6 +62,39 @@ explicitly authorized to test — see [Responsible use](#responsible-use).
   decompilation on Android — see
   [Setting up the MCP server](#4-optional-set-up-the-mcp-server).
 
+## Agentic Analysis
+
+Open **Agentic Analysis** in the full dashboard's top switcher and select a ready
+Android or iOS scan, or a saved WebDeOb capture. Enter a provider API key and a
+model ID, then ask about the scan or choose **Generate report**. You can ask
+follow-up questions and download any answer as Markdown.
+
+When upgrading an existing source-based Docker Compose stack, rebuild the API
+with `docker compose up -d --build --no-deps api`. The frontend reads the local
+source files, while the API runs from its built image.
+
+**OpenCode Go** is available by default. Use a key from an eligible workspace
+and a Go model ID from the [OpenCode Go model list](https://opencode.ai/docs/console/go/#models).
+**Test connection** sends a short sample prompt to check your key and model
+without using a saved scan. It can count toward your provider usage.
+For another provider, select **Custom OpenAI-compatible provider** and enter its
+public HTTPS **Base URL**, such as `https://api.example.com/v1`. The dashboard
+saves the URL in your browser. For a local or private provider, turn on
+**Connect from this browser (local/private)** and enter a URL reachable from
+the browser, such as `http://localhost:11434/v1`. Allow the dashboard origin
+in the provider's CORS settings. If the dashboard is served over HTTPS, use a
+provider URL that the browser allows from that page. The API key is optional
+for direct connections. The provider model must support Chat Completions with
+function calling. `AGENT_ANALYSIS_BASE_URL` remains available as a default for
+server-side connections.
+
+The chosen provider receives your prompts, recent conversation, and selected
+scan metadata. Available evidence includes Android manifest details, iOS bundle
+settings and entitlement names, mobile class and file indexes, and saved WebDeOb
+endpoint, runtime, and environment summaries. The agent reads bounded pages from
+the selected scan. API keys and conversations are held in the dashboard's memory
+and clear on reload. Download a report to keep a copy.
+
 ## WebDeOb
 
 Select **WebDeOb** in the full stack's top switcher, or use the standalone
@@ -151,10 +184,12 @@ Docker MCP service and setup instructions.
 
 The native worker uses [dae](https://github.com/ejfkdev/dae) locally to recover
 library, class and method names from supported ARM64 and x86-64 Dart AOT
-snapshots. Open **Functions** on iOS or **Flutter Functions** on Android and
-select **Named Flutter functions**. Search and JSON export include aliases when
+snapshots. Open **Flutter Functions** on either platform and select **Named
+Flutter functions**. On iOS, the tab shows the `App.framework` index and opens
+individual functions in the disassembly viewer. Search and JSON export include aliases when
 multiple methods share code. iOS runs recovery at scan time. Android runs it
-when a library is first indexed. Existing iOS scans can be reanalyzed.
+when a library is first indexed. For an older iOS scan with a Flutter framework
+and no function index, choose **Re-analyze scan** from the Flutter Functions tab.
 Stripped entries keep address labels, and obfuscated identifiers may remain
 short or unreadable. ARM32 uses available native symbols. Importing a matching
 `dump.dart` is optional and takes precedence over automatically recovered names.
@@ -400,6 +435,36 @@ details — picking/adding devices (including wireless via an SSH tunnel),
 what gets captured, custom scripts, and troubleshooting — are in
 [frida-bridge/README.md](frida-bridge/README.md).
 
+### iOS Logs (USB app console)
+
+Install the host USB utilities with `brew install libimobiledevice` and restart
+`./run-host-services.sh 2` (or `3` to run MCP as well). Open **iOS Logs** in the
+web app on the same Mac, connect and trust your iPhone, select it, and start
+capture before opening the app. No app injection is needed.
+
+The console captures device system logs and defaults to **Auto** app filtering.
+It uses the existing Frida USB connection to identify the foreground app, with
+foreground events in the device logs as a fallback. Returning to the Home Screen
+or exiting an app keeps the last detected app selected. Choose a previously
+detected app or **All device processes** to inspect earlier logs. The search box
+and errors/crashes toggle apply additional filters. No app injection is needed.
+
+Capture continues while you navigate between dashboard tabs and stopping or
+restarting capture retains the history. Log batches are saved locally in browser
+IndexedDB for the selected device and restored after a page reload. Older/Newer
+controls browse retained lines. **Clear history** removes the selected device's
+saved logs. Export downloads all matching logs, including earlier pages.
+
+To retrieve saved crash reports, select a detected app and click **Fetch crash
+reports**, or choose All device processes and enter the executable name. Reports
+are copied without removing them from the phone. Automatic detection depends on
+what iOS and Frida expose, and iOS may redact or omit log messages. Crash reports
+may take time to appear.
+
+For a custom local web origin, set `IPHONE_LOG_ORIGINS` to its exact origin
+(space-separated for multiple origins) before starting the host bridge. The
+standard local ports 8080 and 5173 are allowed automatically.
+
 ## 4. (Optional) Set up the MCP server
 
 Skip this if you don't use an MCP-compatible AI client. `./run-host-services.sh 1`
@@ -420,6 +485,142 @@ UI — it generates the exact config block for your client (Claude Desktop,
 Claude Code, or a generic one) with the right absolute paths for your clone
 of this repo already filled in, plus a tool reference and troubleshooting
 tips. Or see [mcp-server/server.py](mcp-server/server.py) directly.
+
+### Inspect IPA Mach-O binaries and signatures from MCP
+
+Phase 1 adds read-only inspection of existing uploaded IPA archives (no re-upload
+or re-analysis required):
+
+- `list_macho_members(ipa_id, query?, limit=50, offset=0, include_hashes=false)`
+  inventories the main executable, frameworks, dylibs and app extensions, including
+  all Mach-O architecture slices and their UUIDs. Enable hashes for the returned page.
+- `get_macho_info(ipa_id, member?)` returns the complete binary SHA-256 and each
+  slice's SHA-256, UUID, image base, encryption indicator and signature location.
+- `inspect_code_signature(ipa_id, member?, architecture?, code_slot_offset=0,
+  code_slot_limit=16, include_hashes=true, include_raw_der=false)` decodes embedded
+  CodeDirectories and their special/code hash slots, signature identifier, Team ID,
+  CDHash, plist and DER entitlements, CMS certificates and matched signer identities.
+  It describes signature metadata independently of signature trust validation.
+
+Use the `member` path from the inventory, a path relative to the app bundle such
+as `Frameworks/Example.framework/Example`, or omit it for the main executable.
+Code slot hashes and inventory results are paginated. Restart the MCP client and
+rebuild the API service after updating this release.
+
+### Analyze embedded Mach-O functions from MCP (Phase 2)
+
+Use `list_macho_members` to find a framework, dylib, extension or executable,
+then supply its archive path (or path relative to the main `.app`) to the
+existing tools:
+
+- `list_functions(ipa_id, query?, limit=50, member?, architecture?,
+  slice_offset?, offset=0)` builds a lazy per-member function index with
+  Objective-C methods, code symbols and unnamed `LC_FUNCTION_STARTS` entries.
+  Follow `next_offset` to page through the results.
+- `get_function_detail(ipa_id, address, include_assembly=false, member?,
+  architecture?, slice_offset?)` runs radare2 and Ghidra on the selected image
+  and resolves callers and calls using that image's function index.
+
+Reuse the `member`, `architecture` and `slice_offset` returned by the list tool.
+Addresses are the unslid Mach-O VM addresses of the selected slice. ARM64 and
+ARM64e are preferred by default; x86_64 simulator slices can also be selected.
+The index, binary cache and decompilation cache are isolated by IPA, member and
+slice, even when two frameworks use the same function address. Omitting the
+member and architecture retains the existing main executable/Flutter workflow.
+Existing uploads are supported without reanalysis.
+
+### Automatically symbolicate iOS crashes from MCP (Phase 3)
+
+`triage_ios_crash(capture_id?, report_path?, ipa_id?, report_id?, report_name?,
+refresh_reports=true, max_frames=12, timeout_seconds=180)` analyzes either a saved
+USB log capture or a local `.ips` / translated `.crash` file. For example:
+
+> Triage the latest crash from my capture of com.amkcambodia.mobilebankingUAT.
+> Find the matching IPA build and decompile the faulting function.
+
+The capture path caches complete bundle-verified reports on the USB host and
+selects a report by its reproduction timestamp and observed process ID. If no
+complete report belongs to the capture window, the tool returns available report
+IDs for explicit selection. Previously saved reports can be analyzed with
+`refresh_reports=false` even when the iPhone is disconnected. Restart the host
+bridge after updating to enable full report retrieval.
+
+The tool searches Mach-O build UUIDs across uploaded IPAs, using the report's
+architecture and member path to distinguish matches. `ipa_id` can resolve
+ambiguous builds. It translates report image offsets to the matching slice's
+unslid VM addresses, resolves functions from the existing per-member index,
+and decompiles the faulting function or the closest verified app context. The
+report identifies PC alignment, trap, memory-access and termination evidence.
+Function names come from the binary's retained symbols and function starts;
+source-level line numbers generally require matching debug symbols. A report
+with unmatched UUIDs remains unresolved rather than being matched by filename.
+
+### Inspect and compare installed iPhone apps from MCP (Phase 4)
+
+Restart `./run-host-services.sh 2` and reconnect the MCP client. The tools use
+USB installation proxy for installed-app metadata and the device's AFC2 service
+(`com.apple.afc2`) for package bytes when it is available. They only open files
+in the selected app bundle for reading; no app launch or injection is needed.
+Standard AFC/House Arrest does not provide arbitrary installed package access.
+
+- `get_installed_app_info(bundle_id, device_id?, member?, include_hashes=true)`
+  returns installed metadata, executable path, SHA-256, UUIDs and signatures.
+  Set `include_hashes=false` to inspect just headers and signing ranges.
+- `get_device_file_slice(bundle_id, path?, offset=0, length=4096, device_id?)`
+  reads up to 64 KiB from a package-relative file, returning base64 and a hash.
+- `compare_installed_app(bundle_id, ipa_id, device_id?, member?, device_member?)`
+  compares exact hashes, slices, signing identifiers, Team IDs, entitlements,
+  signature slots and CMS identities. If filesystem access is unavailable, the
+  comparison returns partial metadata with the reason rather than inferred differences.
+
+### Automated crash investigation from MCP (Phase 5)
+
+`investigate_ios_crash(bundle_id?, capture_id?, report_path?, ipa_id?, device_id?,
+report_id?, duration_seconds=60, wait_seconds=20, stop_capture=false,
+refresh_reports=true, compare_installed=true)` orchestrates the earlier phases.
+Tell the agent:
+
+> Investigate the crash in com.amkcambodia.mobilebankingUAT. Capture logs, tell me
+> when to open the app, resolve the faulting function, compare the installed
+> binary against the matching uploaded IPA, and explain the likely cause.
+
+The first call starts a USB capture and returns its ID immediately. The agent
+asks you to reproduce the issue, then calls the same tool with `capture_id`.
+It waits while recording, or stops the capture when `stop_capture=true` is
+specified after reproduction. It selects the relevant crash report, resolves
+binary UUIDs, symbolicates and decompiles the fault, and compares the installed
+main executable and relevant embedded image with the matched IPA. Log evidence,
+exception mechanism, signing differences and incomplete stages are returned
+in one result. Existing captures and local `.ips`/`.crash` reports can also be
+investigated. The tool preserves partial evidence if a matching upload, crash
+report or AFC2 access is unavailable. Signing differences alone do not establish
+causation. Restart the MCP client to discover the workflow.
+
+### Capture iPhone app logs from an MCP agent
+
+With the USB iPhone connected and trusted, restart the host bridge with
+`./run-host-services.sh 2` and reconnect your MCP client so it discovers the new
+tools. For example, tell the agent:
+
+> Capture logs for com.amkcambodia.mobilebankingUAT. Tell me when to open the
+> app, wait while I reproduce the problem, then explain what failed using the
+> logs and any matching crash reports.
+
+The agent starts a timed background capture with `start_iphone_log_capture`
+(default 60 seconds, adjustable from 5 to 180 seconds), asks you to open the
+app and calls `search_iphone_logs` with a wait interval. It can search messages
+and errors, paginate by sequence number, fetch bundle-matched saved crash
+reports, or stop the capture after reproduction. If multiple iPhones are
+connected, `list_iphone_log_devices` supplies the device ID to use.
+
+Completed MCP captures keep app-matched lines in the host's private
+`frida-bridge/.iphone-log-captures/` directory (override with
+`IPHONE_LOG_CAPTURE_DIR`). `list_iphone_log_captures` can find them again by
+bundle ID, even after restarting the MCP client or host bridge. Browser console
+history is stored in the browser. Each MCP capture ends at the requested time
+or at a 24 MiB collection limit, and reports the reason if it finishes early.
+App matching uses the bundle ID, resolved executable and process IDs. A missing
+log or crash report is not proof that the app is healthy.
 
 ## Data model / storage
 

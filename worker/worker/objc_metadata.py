@@ -34,17 +34,18 @@ def _parse_method_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
         return []
     if list_ptr & 1:
         return []  # relative_list_list_t ("list of lists") — not supported yet
-    fileoff = img.vmaddr_to_fileoff(list_ptr)
+    fileoff = img.vmaddr_to_fileoff(list_ptr, 8)
     if fileoff is None:
         return []
 
     entsize_and_flags, count = struct.unpack_from("<II", img.data, fileoff)
     entsize = entsize_and_flags & ~METHOD_LIST_FLAG_MASK
     is_small = bool(entsize_and_flags & SMALL_METHOD_LIST_FLAG)
-    if entsize == 0 or count > 20000:
+    if entsize < (12 if is_small else 24) or count > 20000:
         return []
 
     entries_off = fileoff + 8
+    count = min(count, max(0, ((img.file_backed_end(fileoff) or entries_off) - entries_off) // entsize))
     methods = []
     for i in range(count):
         entry_off = entries_off + i * entsize
@@ -84,13 +85,14 @@ def _parse_method_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
 def _parse_property_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
     if list_ptr is None or list_ptr & 1:
         return []
-    fileoff = img.vmaddr_to_fileoff(list_ptr)
+    fileoff = img.vmaddr_to_fileoff(list_ptr, 8)
     if fileoff is None:
         return []
     entsize, count = struct.unpack_from("<II", img.data, fileoff)  # no flag bits for property_list_t
-    if entsize == 0 or count > 20000:
+    if entsize < 16 or count > 20000:
         return []
     entries_off = fileoff + 8
+    count = min(count, max(0, ((img.file_backed_end(fileoff) or entries_off) - entries_off) // entsize))
     properties = []
     for i in range(count):
         entry_off = entries_off + i * entsize
@@ -106,13 +108,14 @@ def _parse_property_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
 def _parse_ivar_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
     if list_ptr is None:
         return []
-    fileoff = img.vmaddr_to_fileoff(list_ptr)
+    fileoff = img.vmaddr_to_fileoff(list_ptr, 8)
     if fileoff is None:
         return []
     entsize, count = struct.unpack_from("<II", img.data, fileoff)  # no flag bits for ivar_list_t
-    if entsize == 0 or count > 20000:
+    if entsize < 32 or count > 20000:
         return []
     entries_off = fileoff + 8
+    count = min(count, max(0, ((img.file_backed_end(fileoff) or entries_off) - entries_off) // entsize))
     ivars = []
     for i in range(count):
         entry_off = entries_off + i * entsize
@@ -123,7 +126,7 @@ def _parse_ivar_list(img: MachOImage, list_ptr: int | None) -> list[dict]:
         type_encoding = img.read_cstring(type_vmaddr) if type_vmaddr else None
         ivar_offset = None
         if offset_ptr_vmaddr is not None:
-            off_fileoff = img.vmaddr_to_fileoff(offset_ptr_vmaddr)
+            off_fileoff = img.vmaddr_to_fileoff(offset_ptr_vmaddr, 4)
             if off_fileoff is not None:
                 ivar_offset = struct.unpack_from("<i", img.data, off_fileoff)[0]
         if name:
@@ -136,7 +139,7 @@ def _resolve_protocol_name(img: MachOImage, protocol_ptr_fileoff: int) -> str | 
     if protocol_vmaddr is None:
         bind_name = img.read_bind_symbol(protocol_ptr_fileoff)
         return _strip_objc_symbol_prefix(bind_name)
-    proto_fileoff = img.vmaddr_to_fileoff(protocol_vmaddr)
+    proto_fileoff = img.vmaddr_to_fileoff(protocol_vmaddr, 16)
     if proto_fileoff is None:
         return None
     name_vmaddr = img.read_ptr_field(proto_fileoff + 8)  # protocol_t.mangledName, after isa
@@ -146,12 +149,13 @@ def _resolve_protocol_name(img: MachOImage, protocol_ptr_fileoff: int) -> str | 
 def _parse_protocol_list(img: MachOImage, list_ptr: int | None) -> list[str]:
     if list_ptr is None or list_ptr & 1:
         return []
-    fileoff = img.vmaddr_to_fileoff(list_ptr)
+    fileoff = img.vmaddr_to_fileoff(list_ptr, 8)
     if fileoff is None:
         return []
     count = struct.unpack_from("<Q", img.data, fileoff)[0]
     if count > 5000:
         return []
+    count = min(count, max(0, ((img.file_backed_end(fileoff) or fileoff + 8) - fileoff - 8) // 8))
     names = []
     for i in range(count):
         entry_off = fileoff + 8 + i * 8
@@ -162,7 +166,7 @@ def _parse_protocol_list(img: MachOImage, list_ptr: int | None) -> list[str]:
 
 
 def _parse_class_ro(img: MachOImage, ro_vmaddr: int, methods_only: bool = False) -> dict | None:
-    fileoff = img.vmaddr_to_fileoff(ro_vmaddr)
+    fileoff = img.vmaddr_to_fileoff(ro_vmaddr, 40 if methods_only else CLASS_RO_T_SIZE)
     if fileoff is None:
         return None
 
@@ -196,13 +200,13 @@ def _parse_class_ro(img: MachOImage, ro_vmaddr: int, methods_only: bool = False)
 
 
 def _resolve_class_name_only(img: MachOImage, class_vmaddr: int) -> str | None:
-    class_fileoff = img.vmaddr_to_fileoff(class_vmaddr)
+    class_fileoff = img.vmaddr_to_fileoff(class_vmaddr, 40)
     if class_fileoff is None:
         return None
     data_vmaddr = img.read_ptr_field(class_fileoff + 32)
     if data_vmaddr is None:
         return None
-    ro_fileoff = img.vmaddr_to_fileoff(data_vmaddr & ~0x7)
+    ro_fileoff = img.vmaddr_to_fileoff(data_vmaddr & ~0x7, 32)
     if ro_fileoff is None:
         return None
     name_vmaddr = img.read_ptr_field(ro_fileoff + 24)
@@ -210,7 +214,7 @@ def _resolve_class_name_only(img: MachOImage, class_vmaddr: int) -> str | None:
 
 
 def _parse_class(img: MachOImage, class_vmaddr: int) -> dict | None:
-    class_fileoff = img.vmaddr_to_fileoff(class_vmaddr)
+    class_fileoff = img.vmaddr_to_fileoff(class_vmaddr, 40)
     if class_fileoff is None:
         return None
 
@@ -227,7 +231,7 @@ def _parse_class(img: MachOImage, class_vmaddr: int) -> dict | None:
 
     class_methods: list[dict] = []
     if isa_vmaddr is not None:
-        meta_fileoff = img.vmaddr_to_fileoff(isa_vmaddr)
+        meta_fileoff = img.vmaddr_to_fileoff(isa_vmaddr, 40)
         if meta_fileoff is not None:
             meta_data_vmaddr = img.read_ptr_field(meta_fileoff + 32)
             if meta_data_vmaddr is not None:
@@ -253,7 +257,7 @@ def _parse_class(img: MachOImage, class_vmaddr: int) -> dict | None:
     }
 
 
-def extract_objc_classes(data: bytes, slice_offset: int = 0) -> dict:
+def extract_objc_classes(data: bytes, slice_offset: int = 0, *, slice_size: int | None = None) -> dict:
     """Returns {"classes": [...], "warnings": [...]}. Never raises for malformed
     input beyond what Python's struct module itself would refuse to unpack.
     `data` is the whole file's bytes; `slice_offset` locates the chosen arch
@@ -261,7 +265,7 @@ def extract_objc_classes(data: bytes, slice_offset: int = 0) -> dict:
 
     warnings: list[str] = []
     try:
-        img = MachOImage(data, slice_offset)
+        img = MachOImage(data, slice_offset, slice_size=slice_size)
     except Exception as exc:
         return {"classes": [], "warnings": [f"Could not parse Mach-O headers: {exc}"]}
 
@@ -275,7 +279,7 @@ def extract_objc_classes(data: bytes, slice_offset: int = 0) -> dict:
     if classlist_section is None:
         return {"classes": [], "warnings": warnings + ["No __objc_classlist section found (no Objective-C classes, or Swift-only binary)."]}
 
-    count = classlist_section.size // 8
+    count = min(classlist_section.size // 8, max(0, ((img.file_backed_end(classlist_section.offset) or classlist_section.offset) - classlist_section.offset) // 8))
     classes = []
     unresolved = 0
     for i in range(count):
@@ -284,7 +288,11 @@ def extract_objc_classes(data: bytes, slice_offset: int = 0) -> dict:
         if class_vmaddr is None:
             unresolved += 1
             continue
-        parsed = _parse_class(img, class_vmaddr)
+        try:
+            parsed = _parse_class(img, class_vmaddr)
+        except (struct.error, IndexError, ValueError):
+            unresolved += 1
+            continue
         if parsed:
             classes.append(parsed)
         else:
@@ -292,6 +300,10 @@ def extract_objc_classes(data: bytes, slice_offset: int = 0) -> dict:
 
     if unresolved:
         warnings.append(f"{unresolved} of {count} classes could not be fully resolved.")
+
+    unavailable_offsets = sum(ivar["offset"] is None for cls in classes for ivar in cls["ivars"])
+    if unavailable_offsets:
+        warnings.append(f"{unavailable_offsets} ivar offsets are unavailable in the file-backed image; class and ivar names were retained where readable.")
 
     classes.sort(key=lambda c: c["name"].lower())
     return {"classes": classes, "warnings": warnings}

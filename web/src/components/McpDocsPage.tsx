@@ -114,7 +114,7 @@ export default function McpDocsPage() {
       <div className="docs-content">
         <div className="docs-hero">
           <span className="eyebrow">iOSDeOb / AndroidDeOb · Model Context Protocol</span>
-          <h1>Let an AI agent read your decompiled code</h1>
+          <h1>Let an AI agent analyze apps and live iPhone logs</h1>
           <p className="docs-lede">
             The iOSDeOb MCP server exposes this stack — file trees, Objective-C and DEX classes, and on-demand
             Ghidra/JADX decompilation — through tools any MCP-compatible agent can call. Upload an{" "}
@@ -122,9 +122,9 @@ export default function McpDocsPage() {
             actually does.
           </p>
           <div className="docs-chips">
-            <span className="chip-static">20 tools</span>
+            <span className="chip-static">Static &amp; live log tools</span>
             <span className="chip-static">stdio transport</span>
-            <span className="chip-static">talks to localhost:8080</span>
+            <span className="chip-static">localhost:8080 / 5577</span>
             <span className="chip-static">no auth · local only</span>
           </div>
         </div>
@@ -157,8 +157,7 @@ export default function McpDocsPage() {
             </div>
           </div>
           <p className="muted">
-            Nothing about the analysis stack changes to support this — the MCP server is just a new front door onto
-            the same REST API this web app already uses.
+            The MCP server uses the analysis REST API and the USB host bridge on localhost:5577 for live iPhone logs.
           </p>
         </section>
 
@@ -232,12 +231,62 @@ export default function McpDocsPage() {
             <ToolRow tag="reads" name="get_class" args="(ipa_id, class_name)">
               Full interface: every method (with address), property, ivar offset, and protocol.
             </ToolRow>
-            <ToolRow tag="reads" name="list_functions" args="(ipa_id, query?, limit=50)">
-              Search named functions — every ObjC method plus symbol-table C symbols.
+            <ToolRow tag="reads" name="list_functions" args="(ipa_id, query?, limit=50, member?, architecture?, slice_offset?, offset=0)">
+              Search known functions. Pass a Mach-O member path to index an embedded framework, dylib or extension, including unnamed function starts.
             </ToolRow>
-            <ToolRow tag="compute" name="get_function_detail" args="(ipa_id, address, include_assembly=false)">
-              The main event: disassembles and decompiles one function on demand, returning Ghidra's pseudo-C,
-              calls made, and direct callers. Cached after the first call.
+            <ToolRow tag="compute" name="get_function_detail" args="(ipa_id, address, include_assembly=false, member?, architecture?, slice_offset?)">
+              Disassemble and decompile a function with Ghidra, including calls and direct callers. Reuse the member and slice from the function list to keep embedded binary results isolated.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Mach-O and code signatures</div>
+            <ToolRow tag="reads" name="list_macho_members" args="(ipa_id, query?, limit=50, offset=0, include_hashes=false)">
+              Inventory the main binary, embedded frameworks, dylibs and extensions by archive path, architecture and UUID.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_macho_info" args="(ipa_id, member?)">
+              Return the complete member and per-architecture SHA-256, Mach-O UUID, image base and signature location. Omit member for the main executable.
+            </ToolRow>
+            <ToolRow tag="reads" name="inspect_code_signature" args="(ipa_id, member?, architecture?, code_slot_offset=0, code_slot_limit=16, include_hashes=true, include_raw_der=false)">
+              Inspect primary and alternate CodeDirectories, identifiers, team ID, CDHash, slot hashes, XML and DER entitlements, CMS certificates and signing identities. This reports embedded metadata.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">iPhone app logs (USB)</div>
+            <p className="muted">Start the host bridge with <span className="mono">./run-host-services.sh 2</span>, connect and trust your iPhone, and restart the MCP client after updating.</p>
+            <ToolRow tag="reads" name="list_iphone_log_devices" args="()">
+              List connected USB iPhones and their device IDs.
+            </ToolRow>
+            <ToolRow tag="writes" name="start_iphone_log_capture" args="(bundle_id, duration_seconds=60, device_id?)">
+              Starts a background capture and returns its ID. Open the app when the agent tells you the capture is active.
+            </ToolRow>
+            <ToolRow tag="reads" name="search_iphone_logs" args="(capture_id, query?, errors_only=false, wait_seconds=0, after_seq=0, limit=80)">
+              Wait for reproduction, search the app's messages and errors, and read sequence-numbered evidence. Repeat with next_after_seq to page.
+            </ToolRow>
+            <ToolRow tag="reads" name="list_iphone_log_captures" args="(bundle_id?, limit=20)">
+              Find live or saved captures for a bundle ID.
+            </ToolRow>
+            <ToolRow tag="writes" name="stop_iphone_log_capture" args="(capture_id)">
+              Stops capture early while retaining its logs for later investigation.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_iphone_log_crash_reports" args="(capture_id, limit=3)">
+              Read crash report excerpts and save the complete bundle-matched reports for later symbolication.
+            </ToolRow>
+            <ToolRow tag="compute" tagLabel="symbolication + Ghidra" name="triage_ios_crash" args="(capture_id?, report_path?, ipa_id?, report_id?, report_name?, refresh_reports=true, max_frames=12)">
+              Automatically select the crash report for a capture, or read a local .ips/.crash file. Match exact Mach-O UUIDs across uploaded IPAs, rebase addresses, identify functions, decompile the faulting site or app context, and explain the exception evidence.
+            </ToolRow>
+            <ToolRow tag="compute" tagLabel="full investigation" name="investigate_ios_crash" args="(bundle_id?, capture_id?, report_path?, ipa_id?, device_id?, report_id?, stop_capture=false, compare_installed=true)">
+              Start a capture, wait for reproduction, then automatically assemble log evidence, crash symbolication, decompilation and installed-vs-uploaded signing differences. Continue with the returned capture ID.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_installed_app_info" args="(bundle_id, device_id?, member?, include_hashes=true)">
+              Read installed package metadata and, when AFC2 is available, exact executable hashes and signing details.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_device_file_slice" args="(bundle_id, path?, offset=0, length=4096, device_id?)">
+              Read a bounded byte range from a regular installed package file using AFC2.
+            </ToolRow>
+            <ToolRow tag="reads" name="compare_installed_app" args="(bundle_id, ipa_id, device_id?, member?, device_member?)">
+              Compare installed and uploaded Mach-O hashes, UUIDs, CodeDirectory identity, Team ID, signature slots and entitlements.
             </ToolRow>
           </div>
 
@@ -371,6 +420,12 @@ export default function McpDocsPage() {
           </p>
           <div className="docs-prompt-list">
             <div className="docs-prompt">
+              List Mach-O members in this IPA, find the embedded framework, then inspect its architecture UUIDs, signing identifier, Team ID and entitlements.
+            </div>
+            <div className="docs-prompt">
+              Capture logs for com.amkcambodia.mobilebankingUAT. Tell me when to open the app, wait while I reproduce the problem, then use triage_ios_crash to identify the failing function and explain the crash evidence.
+            </div>
+            <div className="docs-prompt">
               Upload ~/Downloads/MyApp.ipa to iosdeob and tell me what permissions it requests and why.
             </div>
             <div className="docs-prompt">
@@ -429,10 +484,7 @@ export default function McpDocsPage() {
         <section id="docs-security" className="docs-section">
           <h2>Scope &amp; security</h2>
           <p className="muted">
-            The server only ever calls the API on <span className="mono">localhost</span> — nothing leaves your
-            machine. It performs static analysis exclusively; the uploaded binary is never executed. By design
-            there's no delete tool exposed here, so an agent can add and read scans but can't remove your existing
-            analysis data.
+            The default server connects to the local API and USB host bridge. Static uploads are analyzed without executing the binary. iPhone log tools observe the connected device and save app-matched captures on the Mac. Returned log messages are available to the connected MCP agent. The tools do not delete existing analysis data.
           </p>
         </section>
       </div>

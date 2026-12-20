@@ -13,3 +13,4 @@ python-multipart==0.0.12
 websockets==13.1
 Pillow==10.4.0
 numpy==2.1.1
+cryptography==50.0.1

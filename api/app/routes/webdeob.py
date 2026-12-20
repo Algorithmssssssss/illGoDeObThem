@@ -27,7 +27,7 @@ capture_lock = Lock()
 def require_dashboard_origin(request: Request):
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
-        raise HTTPException(403, "Open WebDeOb from the dashboard's own origin.")
+        raise HTTPException(403, "Open this feature from the dashboard's own origin.")
 
 
 router = APIRouter(prefix="/api/webdeob/captures", dependencies=[Depends(require_dashboard_origin)])

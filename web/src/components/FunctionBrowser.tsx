@@ -24,10 +24,11 @@ function FunctionLabel({ fn, query }: { fn: FunctionEntry; query: string }) {
 }
 
 export default function FunctionBrowser({
-  scanId, functions, selectedAddress, onSelect, onImported, androidLibrary,
+  scanId, functions, selectedAddress, onSelect, onImported, androidLibrary, flutterOnly = false,
 }: {
   scanId: string;
   androidLibrary?: string;
+  flutterOnly?: boolean;
   functions: FunctionEntry[];
   selectedAddress: number | null;
   onSelect: (fn: FunctionEntry) => void;
@@ -97,8 +98,8 @@ export default function FunctionBrowser({
           <select className="search-input" aria-label="Function source" value={scope} onChange={e => setScope(e.target.value)}>
             <option value="all">All functions ({functions.length.toLocaleString()})</option>
             <option value="named">Named Flutter functions ({namedCount.toLocaleString()})</option>
-            {!androidLibrary && <option value="flutter">Flutter · App.framework ({flutter.length})</option>}
-            {!androidLibrary && <option value="native">Main executable ({functions.length - flutter.length})</option>}
+            {!androidLibrary && !flutterOnly && <option value="flutter">Flutter · App.framework ({flutter.length})</option>}
+            {!androidLibrary && !flutterOnly && <option value="native">Main executable ({functions.length - flutter.length})</option>}
           </select>
           <div className="function-actions">
             <button className="btn" onClick={exportFlutter}>Export Flutter JSON</button>

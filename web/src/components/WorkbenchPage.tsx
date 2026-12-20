@@ -1,5 +1,5 @@
 import Divider from "./Divider";
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   DisasmResult,
   FilePreview,
@@ -20,6 +20,7 @@ import {
   getTree,
   jobSocketUrl,
   listJobs,
+  reanalyzeIpa,
   requestDisasm,
   uploadIpa,
 } from "../api";
@@ -34,7 +35,9 @@ import GlobalSearch from "./GlobalSearch";
 import FunctionBrowser from "./FunctionBrowser";
 import DisassemblyView from "./DisassemblyView";
 
-type WorkspaceTab = "files" | "classes" | "functions";
+type WorkspaceTab = "files" | "classes" | "functions" | "flutter";
+
+const FLUTTER_APP = /^Payload\/[^/]+\.app\/Frameworks\/App\.framework\/App$/;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -70,25 +73,30 @@ export default function WorkbenchPage({
   const [classWarnings, setClassWarnings] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState<ObjCClass | null>(null);
   const [functions, setFunctions] = useState<FunctionEntry[]>([]);
+  const [flutterIndexJob, setFlutterIndexJob] = useState<Job | null>(null);
+  const [flutterIndexError, setFlutterIndexError] = useState<string | null>(null);
+  const [reindexingFlutter, setReindexingFlutter] = useState(false);
+  const flutterIndexRequest = useRef<AbortController | null>(null);
   const [selectedFunctionAddress, setSelectedFunctionAddress] = useState<number | null>(null);
   const [disasmResult, setDisasmResult] = useState<DisasmResult | null>(null);
+  const [disasmRevision, setDisasmRevision] = useState(0);
   const [disasmLoading, setDisasmLoading] = useState(false);
   const [disasmError, setDisasmError] = useState<string | null>(null);
   const [disasmProgress, setDisasmProgress] = useState<Job | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const disasmWsRef = useRef<WebSocket | null>(null);
 
-  const loadResults = useCallback((ipaId: string) => {
-    getTree(ipaId).then(setTree).catch(console.error);
-    getPlists(ipaId).then(setPlists).catch(console.error);
+  const loadResults = useCallback((ipaId: string, signal: AbortSignal) => Promise.all([
+    getTree(ipaId).then((result) => { if (!signal.aborted) setTree(result); }).catch(console.error),
+    getPlists(ipaId).then((result) => { if (!signal.aborted) setPlists(result); }).catch(console.error),
     getClasses(ipaId)
       .then((r) => {
+        if (signal.aborted) return;
         setClasses(r.classes);
         setClassWarnings(r.warnings);
       })
-      .catch(console.error);
-    getFunctions(ipaId).then(setFunctions).catch(console.error);
-  }, []);
+      .catch(console.error),
+    getFunctions(ipaId).then((result) => { if (!signal.aborted) setFunctions(result); }).catch(console.error),
+  ]), []);
 
   useEffect(() => {
     if (!selectedIpaId) return;
@@ -100,29 +108,32 @@ export default function WorkbenchPage({
     setClassWarnings([]);
     setSelectedClass(null);
     setFunctions([]);
+    setFlutterIndexJob(null);
+    setFlutterIndexError(null);
+    setReindexingFlutter(false);
     setSelectedFunctionAddress(null);
     setDisasmResult(null);
     setDisasmError(null);
-    disasmWsRef.current?.close();
     setTab("files");
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const signal = controller.signal;
 
     async function init() {
       const ipa = ipas.find((i) => i.id === selectedIpaId) ?? null;
 
       if (ipa?.status === "ready") {
-        loadResults(selectedIpaId!);
+        loadResults(selectedIpaId!, signal);
         return;
       }
 
       const jobs = await listJobs(selectedIpaId!);
       const latest = jobs[jobs.length - 1];
-      if (!latest || cancelled) return;
+      if (!latest || signal.aborted) return;
       setJob(latest);
 
       if (latest.status === "done") {
-        loadResults(selectedIpaId!);
+        loadResults(selectedIpaId!, signal);
         return;
       }
 
@@ -132,7 +143,7 @@ export default function WorkbenchPage({
         const payload = JSON.parse(evt.data);
         setJob((prev) => (prev ? { ...prev, ...payload } : prev));
         if (payload.status === "done") {
-          loadResults(selectedIpaId!);
+          loadResults(selectedIpaId!, signal);
           onIpasChanged();
           ws.close();
         } else if (payload.status === "failed") {
@@ -146,7 +157,7 @@ export default function WorkbenchPage({
           setJob(j);
           if (j.status === "done" || j.status === "failed") {
             clearInterval(poll);
-            loadResults(selectedIpaId!);
+            loadResults(selectedIpaId!, signal);
             onIpasChanged();
           }
         }, 2000);
@@ -156,7 +167,9 @@ export default function WorkbenchPage({
     init();
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      flutterIndexRequest.current?.abort();
+      flutterIndexRequest.current = null;
       wsRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,6 +178,13 @@ export default function WorkbenchPage({
   const infoPlist = plists.find((p) => p.kind === "info");
   const entitlements = plists.find((p) => p.kind === "entitlements");
   const selectedKnownPlist = selectedNode && plists.find((p) => p.node_path === selectedNode.path);
+  const flutterFunctions = useMemo(() => functions.filter((fn) => fn.source === "flutter"), [functions]);
+  const nativeFunctions = useMemo(() => functions.filter((fn) => fn.source !== "flutter"), [functions]);
+  const flutterFramework = useMemo(() => {
+    const files = new Set(flattenFiles(tree).filter((node) => node.kind === "file").map((node) => node.path));
+    return [...files].find((path) => FLUTTER_APP.test(path)
+      && files.has(path.replace(/App\.framework\/App$/, "Flutter.framework/Flutter")));
+  }, [tree]);
 
   useEffect(() => {
     setFilePreview(null);
@@ -191,93 +211,94 @@ export default function WorkbenchPage({
   }, [selectedIpaId, selectedNode, selectedKnownPlist]);
 
   useEffect(() => {
-    disasmWsRef.current?.close();
     setDisasmResult(null);
     setDisasmError(null);
     setDisasmProgress(null);
+    setDisasmLoading(false);
     if (!selectedIpaId || selectedFunctionAddress == null) return;
 
+    const ipaId = selectedIpaId;
+    const address = selectedFunctionAddress;
     let cancelled = false;
     setDisasmLoading(true);
 
     async function run() {
       try {
-        const resp = await requestDisasm(selectedIpaId!, selectedFunctionAddress!);
+        const response = await requestDisasm(ipaId, address);
         if (cancelled) return;
-
-        if (resp.cached && resp.result) {
-          setDisasmResult(resp.result);
-          setDisasmLoading(false);
+        if (response.cached && response.result) {
+          setDisasmResult(response.result);
           return;
         }
 
-        if (!resp.job_id) {
-          setDisasmError("Disassembly request did not return a job.");
-          setDisasmLoading(false);
-          return;
-        }
-
-        const finish = async () => {
-          try {
-            const result = await getDisasm(selectedIpaId!, selectedFunctionAddress!);
+        const jobId = response.job_id;
+        if (!jobId) throw new Error("Disassembly request did not return a job.");
+        const deadline = Date.now() + 15 * 60 * 1000;
+        while (!cancelled) {
+          const status = await getJob(jobId);
+          if (cancelled) return;
+          setDisasmProgress(status);
+          if (status.status === "failed") throw new Error(status.error_message || status.message || "Disassembly failed.");
+          if (status.status === "done") {
+            const result = await getDisasm(ipaId, address);
             if (!cancelled) setDisasmResult(result);
-          } catch (e) {
-            if (!cancelled) setDisasmError((e as Error).message);
-          } finally {
-            if (!cancelled) setDisasmLoading(false);
+            return;
           }
-        };
-
-        const ws = new WebSocket(jobSocketUrl(resp.job_id));
-        disasmWsRef.current = ws;
-        ws.onmessage = (evt) => {
-          const payload = JSON.parse(evt.data);
-          setDisasmProgress((prev) => (prev ? { ...prev, ...payload } : payload));
-          if (payload.status === "done") {
-            ws.close();
-            finish();
-          } else if (payload.status === "failed") {
-            ws.close();
-            if (!cancelled) {
-              setDisasmError(payload.message || "Disassembly failed.");
-              setDisasmLoading(false);
-            }
-          }
-        };
-        ws.onerror = () => {
-          const poll = setInterval(async () => {
-            const j = await getJob(resp.job_id!);
-            setDisasmProgress(j);
-            if (j.status === "done") {
-              clearInterval(poll);
-              finish();
-            } else if (j.status === "failed") {
-              clearInterval(poll);
-              if (!cancelled) {
-                setDisasmError(j.error_message || "Disassembly failed.");
-                setDisasmLoading(false);
-              }
-            }
-          }, 1500);
-        };
-      } catch (e) {
-        if (!cancelled) {
-          setDisasmError((e as Error).message);
-          setDisasmLoading(false);
+          if (Date.now() >= deadline) throw new Error("Disassembly is still running. Try opening the function again.");
+          await new Promise((resolve) => setTimeout(resolve, 1500));
         }
+      } catch (error) {
+        if (!cancelled) setDisasmError((error as Error).message);
+      } finally {
+        if (!cancelled) setDisasmLoading(false);
       }
     }
 
-    run();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedIpaId, selectedFunctionAddress]);
+    void run();
+    return () => { cancelled = true; };
+  }, [selectedIpaId, selectedFunctionAddress, disasmRevision]);
 
   function jumpToAddress(address: number) {
-    setTab("functions");
+    const target = functions.find((fn) => fn.address === address);
+    setTab(target?.source === "flutter" || (!target && tab === "flutter") ? "flutter" : "functions");
     setSelectedFunctionAddress(address);
+  }
+
+  function openFunctions(next: "functions" | "flutter") {
+    if (tab !== next) setSelectedFunctionAddress(null);
+    setTab(next);
+  }
+
+  async function reindexFlutter() {
+    if (!selectedIpaId || flutterIndexRequest.current) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    flutterIndexRequest.current = controller;
+    setFlutterIndexError(null);
+    setReindexingFlutter(true);
+    try {
+      let current = await reanalyzeIpa(selectedIpaId);
+      const deadline = Date.now() + 15 * 60 * 1000;
+      while (!signal.aborted) {
+        setFlutterIndexJob(current);
+        if (current.status === "done") {
+          await loadResults(selectedIpaId, signal);
+          if (!signal.aborted) onIpasChanged();
+          break;
+        }
+        if (current.status === "failed") throw new Error(current.error_message || "Re-analysis failed.");
+        if (Date.now() >= deadline) throw new Error("Re-analysis is still running. Reopen the scan to check for updated results.");
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!signal.aborted) current = await getJob(current.id);
+      }
+    } catch (error) {
+      if (!signal.aborted) setFlutterIndexError((error as Error).message);
+    } finally {
+      if (!signal.aborted) {
+        flutterIndexRequest.current = null;
+        setReindexingFlutter(false);
+      }
+    }
   }
 
   // A jump from the Compare page arrives before this scan's data does (the
@@ -400,9 +421,14 @@ export default function WorkbenchPage({
                 <button className={`tab-btn ${tab === "classes" ? "active" : ""}`} onClick={() => setTab("classes")}>
                   Classes {classes.length > 0 && <span className="tab-count">{classes.length}</span>}
                 </button>
-                <button className={`tab-btn ${tab === "functions" ? "active" : ""}`} onClick={() => setTab("functions")}>
-                  Functions {functions.length > 0 && <span className="tab-count">{functions.length}</span>}
+                <button className={`tab-btn ${tab === "functions" ? "active" : ""}`} onClick={() => openFunctions("functions")}>
+                  Functions {nativeFunctions.length > 0 && <span className="tab-count">{nativeFunctions.length}</span>}
                 </button>
+                {(flutterFramework || flutterFunctions.length > 0) && (
+                  <button className={`tab-btn ${tab === "flutter" ? "active" : ""}`} onClick={() => openFunctions("flutter")}>
+                    Flutter Functions {flutterFunctions.length > 0 && <span className="tab-count">{flutterFunctions.length}</span>}
+                  </button>
+                )}
               </div>
               <GlobalSearch
                 tree={tree}
@@ -463,9 +489,12 @@ export default function WorkbenchPage({
                         />
                       )}
                       {selectedNode.is_main_binary && (
-                        <div className="badge badge-clickable" onClick={() => setTab("functions")}>
+                        <div className="badge badge-clickable" onClick={() => openFunctions("functions")}>
                           Main executable — browse its functions →
                         </div>
+                      )}
+                      {selectedNode.path === flutterFramework && (
+                        <button className="btn" type="button" onClick={() => openFunctions("flutter")}>Browse Flutter Functions</button>
                       )}
                     </>
                   )}
@@ -499,14 +528,31 @@ export default function WorkbenchPage({
               </div>
             )}
 
-            {tab === "functions" && (
+            {tab === "flutter" && flutterFunctions.length === 0 && (
+              <div className="empty-state">
+                <div>{reindexingFlutter ? flutterIndexJob?.message || "Indexing Flutter functions…" : "This scan has no Flutter function index."}</div>
+                {!reindexingFlutter && classWarnings.filter((warning) => warning.includes("Flutter")).map((warning) => (
+                  <div className="notice" key={warning}>{warning}</div>
+                ))}
+                {flutterIndexError && <div className="error-text" role="alert">{flutterIndexError}</div>}
+                <button className="btn" type="button" disabled={reindexingFlutter} onClick={() => void reindexFlutter()}>
+                  Re-analyze scan
+                </button>
+              </div>
+            )}
+
+            {(tab === "functions" || (tab === "flutter" && flutterFunctions.length > 0)) && (
               <div className="workspace">
                 <div className="panel tree-panel">
                   <FunctionBrowser
-                    key={selectedIpaId}
+                    key={`${selectedIpaId}:${tab}`}
                     scanId={selectedIpaId}
-                    onImported={setFunctions}
-                    functions={functions}
+                    onImported={(updated) => {
+                      setFunctions(updated);
+                      if (selectedFunctionAddress != null) setDisasmRevision((value) => value + 1);
+                    }}
+                    functions={tab === "flutter" ? flutterFunctions : nativeFunctions}
+                    flutterOnly={tab === "flutter"}
                     selectedAddress={selectedFunctionAddress}
                     onSelect={(fn) => setSelectedFunctionAddress(fn.address)}
                   />
@@ -516,7 +562,7 @@ export default function WorkbenchPage({
                   {selectedFunctionAddress == null && (
                     <div className="empty-state">
                       <div className="empty-state-icon">ƒ</div>
-                      <div>Select a function to disassemble it.</div>
+                      <div>{tab === "flutter" ? "Select a Flutter function to disassemble it." : "Select a function to disassemble it."}</div>
                     </div>
                   )}
                   {selectedFunctionAddress != null && disasmLoading && (
@@ -529,9 +575,14 @@ export default function WorkbenchPage({
                       )}
                     </div>
                   )}
-                  {disasmError && <div className="error-text">{disasmError}</div>}
+                  {disasmError && (
+                    <div className="empty-state">
+                      <div className="error-text" role="alert">{disasmError}</div>
+                      <button className="btn" type="button" onClick={() => setDisasmRevision((value) => value + 1)}>Retry</button>
+                    </div>
+                  )}
                   {disasmResult && !disasmLoading && (
-                    <DisassemblyView key={disasmResult.address} result={disasmResult} onJumpTo={jumpToAddress} />
+                    <DisassemblyView key={disasmResult.address} result={disasmResult} onJumpTo={jumpToAddress} flutter={tab === "flutter"} />
                   )}
                 </div>
               </div>

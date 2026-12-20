@@ -23,6 +23,7 @@ class IPA(Base):
     error_message = Column(Text, nullable=True)
     objc_warnings_json = Column(Text, nullable=True)
     binary_stats_json = Column(Text, nullable=True)  # main binary's code-size stats; null for scans analysed before this existed
+    macho_inventory_json = Column(Text, nullable=True)  # lazy UUID inventory for crash symbolication
     uploaded_at = Column(DateTime, default=datetime.utcnow)
 
     file_tree_nodes = relationship("FileTreeNode", back_populates="ipa", cascade="all, delete-orphan")
@@ -32,6 +33,7 @@ class IPA(Base):
     symbols = relationship("SymbolEntry", cascade="all, delete-orphan")
     disasm_results = relationship("DisasmResult", cascade="all, delete-orphan")
     dynamic_traces = relationship("DynamicTrace", cascade="all, delete-orphan")
+    member_analyses = relationship("MachOMemberAnalysis", cascade="all, delete-orphan")
 
 
 class FileTreeNode(Base):
@@ -96,6 +98,21 @@ class DisasmResult(Base):
     size = Column(Integer, nullable=True)
     signature = Column(String, nullable=True)
     data_json = Column(Text, nullable=False)  # {ops, calls_out, callers_in}
+
+
+class MachOMemberAnalysis(Base):
+    """Cache one function index or detail per archive member and exact slice."""
+    __tablename__ = "macho_member_analyses"
+
+    ipa_id = Column(String, ForeignKey("ipas.id"), primary_key=True)
+    member = Column(String, primary_key=True)
+    slice_offset = Column(BigInteger, primary_key=True)
+    address = Column(BigInteger, primary_key=True)  # -1 is the function index
+    job_id = Column(String, nullable=False, unique=True)
+    image_json = Column(Text, nullable=False)
+    data_json = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class Job(Base):

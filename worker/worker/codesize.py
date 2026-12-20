@@ -47,7 +47,9 @@ def extract_function_starts(img: MachOImage) -> list[int]:
     if loc is None or img.image_base_vmaddr is None:
         return []
     pos, size = loc
-    end = min(pos + size, len(img.data))
+    end = pos + size
+    if pos < img.base or end > len(img.data):
+        raise ValueError("Function starts table exceeds Mach-O file bounds")
 
     starts: list[int] = []
     addr = img.image_base_vmaddr
@@ -60,6 +62,10 @@ def extract_function_starts(img: MachOImage) -> list[int]:
             if (byte & 0x80) == 0:
                 break
             shift += 7
+            if shift >= 64:
+                raise ValueError("Invalid function start ULEB128 delta")
+        if byte & 0x80:
+            raise ValueError("Truncated function start ULEB128 delta")
         if result == 0:
             break
         addr += result
@@ -89,7 +95,7 @@ def measure_code(
 ) -> dict:
     """Adds a "size" key (bytes, or None if unknown) to every ObjC method and
     symbol dict passed in, and returns the binary-wide stats."""
-    img = MachOImage(data, slice_offset)
+    img = MachOImage(data, slice_offset, parse_fixups=False)
     starts = extract_function_starts(img)
 
     named = [f for f in _iter_named_functions(objc_classes, symbols) if f.get("address") is not None]

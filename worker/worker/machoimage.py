@@ -74,19 +74,21 @@ class UnresolvedPointer(Exception):
 class MachOImage:
     """Wraps one thin (single-arch) Mach-O slice's bytes for metadata reading."""
 
-    def __init__(self, data: bytes, slice_offset: int = 0):
+    def __init__(self, data: bytes, slice_offset: int = 0, *, parse_fixups: bool = True, slice_size: int | None = None):
         self.data = data
         self.base = slice_offset
+        self.end = len(data) if slice_size is None else min(len(data), slice_offset + slice_size)
         self.segments: list[Segment] = []
         self.image_base_vmaddr = None
         self._fixups: dict[int, tuple] = {}  # file_offset -> ("rebase", vmaddr) | ("bind", name)
         self.has_chained_fixups = False
         self.unsupported_ptr_formats: set[int] = set()
         self._parse_load_commands()
-        if self.has_chained_fixups:
-            self._parse_chained_fixups()
-        elif self._classic_bind_loc:
-            self._parse_classic_binds()
+        if parse_fixups:
+            if self.has_chained_fixups:
+                self._parse_chained_fixups()
+            elif self._classic_bind_loc:
+                self._parse_classic_binds()
 
     # ---- load commands / segments -----------------------------------
 
@@ -99,20 +101,31 @@ class MachOImage:
         else:
             raise ValueError("Not a 64-bit Mach-O slice")
 
-        ncmds = struct.unpack_from(endian + "I", self.data, self.base + 16)[0]
+        ncmds, sizeofcmds = struct.unpack_from(endian + "2I", self.data, self.base + 16)
         offset = self.base + 32
+        commands_end = offset + sizeofcmds
+        if commands_end > self.end or ncmds > sizeofcmds // 8:
+            raise ValueError("Invalid Mach-O load command table")
         chained_fixups_loc = None
         classic_bind_loc = None
 
         for _ in range(ncmds):
+            if offset + 8 > commands_end:
+                raise ValueError("Truncated Mach-O load command")
             cmd, cmdsize = struct.unpack_from(endian + "2I", self.data, offset)
+            if cmdsize < 8 or offset + cmdsize > commands_end:
+                raise ValueError("Invalid Mach-O load command size")
             if cmd == LC_SEGMENT_64:
-                self._parse_segment(endian, offset)
+                self._parse_segment(endian, offset, cmdsize)
             elif cmd == LC_DYLD_CHAINED_FIXUPS:
+                if cmdsize < 16:
+                    raise ValueError("Truncated chained fixups command")
                 dataoff, datasize = struct.unpack_from(endian + "2I", self.data, offset + 8)
                 chained_fixups_loc = (self.base + dataoff, datasize)
                 self.has_chained_fixups = True
             elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY):
+                if cmdsize < 24:
+                    raise ValueError("Truncated dyld info command")
                 _rebase_off, _rebase_size, bind_off, bind_size = struct.unpack_from(
                     endian + "4I", self.data, offset + 8
                 )
@@ -131,10 +144,14 @@ class MachOImage:
 
         self._chained_fixups_loc = chained_fixups_loc
 
-    def _parse_segment(self, endian, cmd_offset):
+    def _parse_segment(self, endian, cmd_offset, cmdsize):
+        if cmdsize < 72:
+            raise ValueError("Truncated Mach-O segment")
         name = self.data[cmd_offset + 8 : cmd_offset + 24].rstrip(b"\x00").decode("ascii", "replace")
         vmaddr, vmsize, fileoff, filesize = struct.unpack_from(endian + "4Q", self.data, cmd_offset + 24)
         _maxprot, _initprot, nsects, _flags = struct.unpack_from(endian + "4I", self.data, cmd_offset + 56)
+        if nsects > (cmdsize - 72) // 80:
+            raise ValueError("Mach-O section table exceeds its segment command")
         seg = Segment(name=name, vmaddr=vmaddr, vmsize=vmsize, fileoff=fileoff, filesize=filesize)
         sect_off = cmd_offset + 72
         for _ in range(nsects):
@@ -253,20 +270,33 @@ class MachOImage:
         file_off = self.base + self.segments[seg_index].fileoff + seg_offset
         self._fixups[file_off] = ("bind", symbol_name)
 
-    def vmaddr_to_fileoff(self, vmaddr: int) -> int | None:
-        if vmaddr == 0:
-            return None  # null pointer, never a legitimate target
+    def file_backed_end(self, file_offset: int) -> int | None:
+        """End of the segment's on-disk bytes, within the selected slice."""
+        relative = file_offset - self.base
         for seg in self.segments:
-            if seg.filesize == 0:
-                continue  # zero-fill / no-file-backing segment (e.g. __PAGEZERO), not a real target
-            if seg.vmaddr <= vmaddr < seg.vmaddr + seg.vmsize:
-                return self.base + seg.fileoff + (vmaddr - seg.vmaddr)
+            if seg.fileoff <= relative < seg.fileoff + min(seg.filesize, seg.vmsize) and file_offset < self.end:
+                return min(self.end, self.base + seg.fileoff + min(seg.filesize, seg.vmsize))
+        return None
+
+    def vmaddr_to_fileoff(self, vmaddr: int, size: int = 1) -> int | None:
+        if vmaddr == 0 or size <= 0:
+            return None
+        for seg in self.segments:
+            delta = vmaddr - seg.vmaddr
+            # vmsize includes zero-filled memory, e.g. BSS. That tail has no
+            # bytes in the Mach-O file and must never map to a file offset.
+            if 0 <= delta and delta + size <= min(seg.vmsize, seg.filesize):
+                offset = self.base + seg.fileoff + delta
+                if self.base <= offset and offset + size <= self.end:
+                    return offset
         return None
 
     def fileoff_to_vmaddr(self, file_offset: int) -> int | None:
+        if not self.base <= file_offset < self.end:
+            return None
         rel = file_offset - self.base
         for seg in self.segments:
-            if seg.fileoff <= rel < seg.fileoff + seg.filesize:
+            if seg.fileoff <= rel < seg.fileoff + min(seg.filesize, seg.vmsize):
                 return seg.vmaddr + (rel - seg.fileoff)
         return None
 
@@ -345,7 +375,7 @@ class MachOImage:
     def _walk_chain(self, segment: Segment, offset_in_seg: int, pointer_format: int, imports: list[str]):
         while True:
             file_off = self.base + segment.fileoff + offset_in_seg
-            if file_off + 8 > len(self.data):
+            if offset_in_seg + 8 > segment.filesize or file_off + 8 > self.end:
                 break
             raw = struct.unpack_from("<Q", self.data, file_off)[0]
             bind = (raw >> 63) & 1
@@ -374,6 +404,8 @@ class MachOImage:
         """Resolve an 8-byte pointer-sized field at file_offset to a vmaddr.
         Returns None if it's an unresolvable external bind or points into an
         unsupported (e.g. arm64e/ptrauth) fixup region."""
+        if not self.base <= file_offset or file_offset + 8 > self.end:
+            return None
         fixup = self._fixups.get(file_offset)
         if fixup is not None:
             kind, value = fixup
@@ -395,7 +427,8 @@ class MachOImage:
         off = self.vmaddr_to_fileoff(vmaddr)
         if off is None:
             return None
-        end = self.data.find(b"\x00", off, off + max_len)
+        limit = min(off + max_len, self.file_backed_end(off) or off)
+        end = self.data.find(b"\x00", off, limit)
         if end == -1:
-            end = off + max_len
+            end = limit
         return self.data[off:end].decode("utf-8", "replace")

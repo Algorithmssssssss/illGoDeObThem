@@ -89,7 +89,24 @@ def disassemble_function(self, ipa_id: str, job_id: str, address: int) -> bool:
 def cleanup_binary(ipa_id: str) -> bool:
     delete_cached_binary(ipa_id)
     delete_cached_binary(f"{ipa_id}.flutter")
+    from .macho_member import cleanup_members
+    cleanup_members(ipa_id)
     return True
+
+
+@celery_app.task(name="worker.tasks.analyze_macho_member")
+def analyze_macho_member(ipa_id: str, job_id: str, storage_path: str, member: str, image: dict, address: int | None):
+    from .macho_member import analyze_member
+
+    try:
+        payload = {"result": analyze_member(ipa_id, storage_path, member, image, address)}
+    except Exception as exc:
+        payload = {"error": str(exc) or "Mach-O analysis failed"}
+    response = requests.post(
+        f"{API_INTERNAL_URL}/internal/macho-analysis/{job_id}/complete",
+        json=payload, headers=_headers(), timeout=60,
+    )
+    response.raise_for_status()
 
 
 @celery_app.task(name="worker.tasks.android_flutter")
