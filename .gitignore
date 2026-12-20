@@ -35,3 +35,6 @@ web/dist/
 
 # Host MCP iPhone log captures contain local device output.
 frida-bridge/.iphone-log-captures/
+
+# Local build and publishing helper
+/build-and-push.sh
