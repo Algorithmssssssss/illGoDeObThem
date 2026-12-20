@@ -1,9 +1,8 @@
-# iOSDeOb
+# IllGoDeObThem
 
-A self-hosted iOS/Android reverse-engineering workbench. Upload an `.ipa`,
-`.apk`, or `.aab` and get a Hopper/JADX-style browser for it — a switcher at the top of
-the page ("🍎 iOSDeOb" / "🤖 AndroidDeOb") flips between the two, each with its
-own scan list:
+A self-hosted reverse-engineering and analysis workbench for iOS, Android, and web applications. Upload an `.ipa`, `.apk`, or `.aab` for static mobile analysis, capture web application evidence with WebDeOb, and investigate live iPhone logs and crashes. The dashboard also includes Agentic Analysis and MCP tools for AI-assisted investigation.
+
+The mobile workbenches have separate scan lists:
 
 - **iOS (`.ipa`)**: unzipped bundle contents, an Objective-C class/method
   tree, ARM64 disassembly with a Ghidra-backed pseudo-C decompiler, scan
@@ -102,15 +101,17 @@ Docker Compose package when you only need web captures.
 
 ### Publish and share the standalone images
 
-The root [publishing script](build-and-push.sh) builds for Linux amd64 and
-arm64 by default. Running it without service names publishes the full suite
-and the two standalone images. To publish only WebDeOb and its optional MCP
-server, sign in to Docker Hub and use the namespace and tag you want to share.
+To publish WebDeOb and its optional MCP server, package the source, extract it, and build the two standalone images for Linux amd64 and arm64. Sign in to Docker Hub and use the namespace and tag you want to share.
 
 ```sh
 docker login
-DOCKER_NS=your-dockerhub-namespace TAG=v1.6 ./build-and-push.sh webdeob webdeob-mcp
 python3 scripts/package_webdeob.py /path/to/WebDeOb.zip
+unzip /path/to/WebDeOb.zip -d /path/to/package
+cd /path/to/package/WebDeOb
+DOCKER_NS=your-dockerhub-namespace
+TAG=v1.7.0
+docker buildx build --platform linux/amd64,linux/arm64 --push -t "$DOCKER_NS/iosdeob-webdeob:$TAG" .
+docker buildx build --platform linux/amd64,linux/arm64 --push -f Dockerfile.mcp -t "$DOCKER_NS/iosdeob-webdeob-mcp:$TAG" .
 ```
 
 This publishes `iosdeob-webdeob` and `iosdeob-webdeob-mcp` under the chosen
@@ -331,14 +332,14 @@ docker-compose.yml   Defines proxy/web/api/worker/worker-android/reflutter/redis
 - For the MCP server only: **Python 3.10+** and an MCP-compatible client
   (Claude Code, Claude Desktop, Cursor, etc.).
 
-Throughout this guide, `/path/to/iOSDeOb` means wherever you clone this repo
+Throughout this guide, `/path/to/IllGoDeObThem` means wherever you clone this repo
 — run `pwd` from the project root any time you need the real value.
 
 ## 1. Get the app running
 
 ```bash
-git clone <this-repo-url> iOSDeOb
-cd iOSDeOb
+git clone https://github.com/Algorithmssssssss/illGoDeObThem.git IllGoDeObThem
+cd IllGoDeObThem
 ```
 
 (Optional) set a non-default internal auth token — this is the shared

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 
-const VENV_PYTHON = "/path/to/iOSDeOb/mcp-server/.venv/bin/python";
-const SERVER_PY = "/path/to/iOSDeOb/mcp-server/server.py";
+const VENV_PYTHON = "/path/to/IllGoDeObThem/mcp-server/.venv/bin/python";
+const SERVER_PY = "/path/to/IllGoDeObThem/mcp-server/server.py";
 
 const DESKTOP_CONFIG = `{
   "mcpServers": {
@@ -113,10 +113,10 @@ export default function McpDocsPage() {
 
       <div className="docs-content">
         <div className="docs-hero">
-          <span className="eyebrow">iOSDeOb / AndroidDeOb · Model Context Protocol</span>
+          <span className="eyebrow">IllGoDeObThem · Model Context Protocol</span>
           <h1>Let an AI agent analyze apps and live iPhone logs</h1>
           <p className="docs-lede">
-            The iOSDeOb MCP server exposes this stack — file trees, Objective-C and DEX classes, and on-demand
+            The IllGoDeObThem MCP server exposes this stack — file trees, Objective-C and DEX classes, and on-demand
             Ghidra/JADX decompilation — through tools any MCP-compatible agent can call. Upload an{" "}
             <span className="mono">.ipa</span> or <span className="mono">.apk</span>, then ask it what the app
             actually does.
@@ -148,7 +148,7 @@ export default function McpDocsPage() {
             <div className="docs-flow-arrow">→</div>
             <div className="docs-flow-box">
               <span className="k">HTTP · localhost:8080</span>
-              <span className="v teal">iOSDeOb API</span>
+              <span className="v teal">IllGoDeObThem API</span>
             </div>
             <div className="docs-flow-arrow">→</div>
             <div className="docs-flow-box">
@@ -176,7 +176,7 @@ export default function McpDocsPage() {
             </li>
           </ol>
           <div className="notice">
-            <strong>Replace <span className="mono">/path/to/iOSDeOb</span> below</strong> with wherever you actually
+            <strong>Replace <span className="mono">/path/to/IllGoDeObThem</span> below</strong> with wherever you actually
             cloned this repo (run <span className="mono">pwd</span> from the project root to get it) — the same
             absolute path is used everywhere below, for every client.
           </div>
