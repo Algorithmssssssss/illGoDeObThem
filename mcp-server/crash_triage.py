@@ -193,6 +193,58 @@ def assessment(crash, site):
             "certainty": "exception mechanism; root cause requires corroborating code and runtime evidence"}
 
 
+def _debug_symbolication(api_base, frames, deadline):
+    """Batch exact build-matched source lookups for each identified image."""
+    groups = {}
+    for frame in frames:
+        match = frame.get("match")
+        address = frame.get("static_address")
+        if not match or address is None:
+            continue
+        key = (match["ipa_id"], match["member"], match["slice_offset"], match["architecture"], match["uuid"])
+        groups.setdefault(key, []).append(frame)
+    for (ipa_id, member, slice_offset, architecture, build_uuid), image_frames in groups.items():
+        if deadline - time.monotonic() < 5:
+            break
+        addresses = sorted({frame["static_address"] for frame in image_frames})
+        try:
+            response = requests.post(f"{api_base.rstrip('/')}/ipas/{ipa_id}/symbolicate",
+                                     json={"member": member, "architecture": architecture, "slice_offset": slice_offset,
+                                           "build_uuid": build_uuid, "addresses": addresses},
+                                     timeout=min(30, max(1, deadline - time.monotonic())))
+            # Older deployments expose the original static index only.
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            result = response.json()
+        except (requests.RequestException, ValueError):
+            continue
+        if result.get("identity_status") not in ("uuid_matched", "embedded"):
+            continue
+        by_address = {row["address"]: row for row in result.get("results", [])}
+        for frame in image_frames:
+            row = by_address.get(frame["static_address"])
+            if not row or row.get("status") == "unresolved":
+                continue
+            function = row.get("function")
+            # Embedded estimated symbol-only ranges are weaker than the worker's
+            # existing function index; use verified debug evidence preferentially.
+            if result["identity_status"] == "embedded" and not row.get("line") and (
+                    not function or function.get("source") not in ("dwarf", "dwarf_inline")):
+                continue
+            frame["debug_symbolication"] = {**row, "symbol_path": result.get("symbol_path"),
+                                             "identity_status": result["identity_status"]}
+            if function:
+                frame["static_index_function"] = frame.get("resolved_function")
+                frame["resolved_function"] = function
+                frame["function_offset"] = row.get("function_offset")
+                frame["status"] = "symbolicated"
+            if row.get("file"):
+                frame["source_file"] = row["file"]
+            if row.get("line") is not None:
+                frame["source_line"] = row["line"]
+
+
 def register_crash_triage_tools(mcp, api_base, analyze_member):
     @mcp.tool(annotations=_READ_ONLY)
     def triage_ios_crash(capture_id: str | None = None, report_path: str | None = None,
@@ -279,6 +331,7 @@ def register_crash_triage_tools(mcp, api_base, analyze_member):
             frame["resolved_function"] = fn
             frame["function_offset"] = result.get("function_offset")
             frame["status"] = "symbolicated" if fn and fn.get("source") != "function_start" else "function_boundary" if fn else "address_matched"
+        _debug_symbolication(api_base, contexts, deadline)
         decompiled = None
         attempts = []
         seen_sites = set()
@@ -305,6 +358,6 @@ def register_crash_triage_tools(mcp, api_base, analyze_member):
         return {"status": status, "source": source, "crash": crash, "scans_examined": lookup.get("scans_examined", 0),
                 "lookup_warnings": lookup.get("warnings", []), "matched_contexts": matched, "resolved_stack_frames": symbols,
                 "decompiled_site": decompiled, "decompile_attempts": attempts, "assessment": assessment(crash, decompiled),
-                "symbolication_method": "exact Mach-O UUID and architecture, image load offset plus preferred image base, static symbols or function starts"}
+                "symbolication_method": "exact Mach-O UUID and architecture, image load offset plus preferred image base, debug symbols/source lines when available, static symbols or function starts"}
 
     return triage_ios_crash

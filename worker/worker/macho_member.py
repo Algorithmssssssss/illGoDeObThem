@@ -130,12 +130,13 @@ def analyze_member(ipa_id: str, storage_path: str, member: str, image: dict, add
                     entries = flutter_functions(data, 0, None)
                     starts = set(extract_function_starts(MachOImage(data, parse_fixups=False)))
                     for fn in entries:
-                        fn["size_source"] = "function_starts" if fn["address"] in starts else "named_symbols"
+                        fn.setdefault("size_source", "function_starts" if fn["address"] in starts else "named_symbols")
                     recover_names(path, entries)
-                    return {"functions": entries, "warnings": []}
+                    return {"functions": entries, "warnings": [], "flutter_index_version": 2}
                 except (ValueError, OSError) as exc:
                     result = _native_index(data)
                     result["warnings"].append(f"Flutter AOT index unavailable: {exc}")
+                    result["flutter_index_version"] = 2
                     return result
             result = _native_index(data)
             if image.get("encryption_id"):
@@ -162,5 +163,6 @@ def analyze_member(ipa_id: str, storage_path: str, member: str, image: dict, add
             raise ValueError("Radare2 could not disassemble a function at the selected address")
         if is_flutter:
             result.update(decompile_dart(path, address))
+            result["dart_decoder_version"] = 2
         result["warnings"] = warnings
         return result

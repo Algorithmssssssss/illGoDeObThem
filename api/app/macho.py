@@ -66,6 +66,7 @@ def _slice_metadata(source: BinaryIO, offset: int, size: int) -> dict:
         "file_type": FILE_TYPES.get(file_type, f"unknown_{file_type}"), "flags": flags,
         "offset": offset, "size_bytes": size, "uuid": None, "sha256": None,
         "image_base": None, "text_size": None, "code_signature": None, "encryption_id": None,
+        "cryptid": None, "fairplay_encrypted": False, "encryption_command_present": False,
     }
     position = 0
     for _ in range(count):
@@ -98,7 +99,8 @@ def _slice_metadata(source: BinaryIO, offset: int, size: int) -> dict:
         elif command in (0x21, 0x2C):  # LC_ENCRYPTION_INFO[_64]
             if command_size < 20:
                 raise MachOError("Truncated encryption information")
-            metadata["encryption_id"] = struct.unpack_from(endian + "I", data, 16)[0]
+            cryptid = struct.unpack_from(endian + "I", data, 16)[0]
+            metadata.update(encryption_id=cryptid, cryptid=cryptid, fairplay_encrypted=bool(cryptid), encryption_command_present=True)
         position += command_size
     return metadata
 

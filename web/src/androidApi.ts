@@ -112,7 +112,7 @@ export interface ClassSourceRequestResult {
 }
 
 export async function listApks(): Promise<APK[]> {
-  return json(await fetch(`${API_BASE}/apks`));
+  return json(await fetch(`${API_BASE}/apks`, { cache: "no-store" }));
 }
 
 export async function getApk(id: string): Promise<APK> {

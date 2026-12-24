@@ -13,10 +13,11 @@ or the mcpServers block in claude_desktop_config.json).
 """
 
 import functools
+from fnmatch import fnmatchcase
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import requests
@@ -28,6 +29,13 @@ from macho_tools import register_macho_tools
 from crash_triage import register_crash_triage_tools
 from installed_app_tools import register_installed_app_tools
 from crash_investigation import register_crash_investigation_tools
+from artifact_tools import register_artifact_tools, api_error
+from flutter_tools import register_flutter_tools
+from package_security_tools import register_package_security_tools
+from debug_symbol_tools import register_debug_symbol_tools
+from security_inventory_tools import register_security_inventory_tools
+from mobile_workflow_tools import register_mobile_workflow_tools
+from elf_tools import register_elf_tools
 
 API_BASE = os.environ.get("IOSDEOB_API_BASE", "http://localhost:8080/api")
 DEFAULT_LIST_LIMIT = 50
@@ -49,7 +57,7 @@ mcp = MCPServer(
         "JADX Java + apktool smali decompilation: upload_apk -> "
         "list_android_classes/get_android_manifest -> get_android_class -> "
         "decompile_android_class. Use the *_android_* / apk tools for .apk scans and "
-        "the iOS-named tools for .ipa scans. Use list_macho_members, get_macho_info and inspect_code_signature "
+        "the iOS-named tools for .ipa scans. Use list_elf_members, get_elf_info, list_native_functions, disassemble_native and get_elf_strings for Android native ELF libraries. Use list_mobile_scans and find_latest_app_pair to select mobile scans, compare_scans for masked cross-platform diffs, and get_protection_profile to inspect observed protection indicators. Use scan_secrets, inventory_endpoints and inventory_tls_pins for static security inventories. Use get_artifact_metadata, get_archive_manifest and download_artifact for uploaded archives on either platform. Follow next_cursor to page file listings. Use search_artifact for regex or literal searches, search_strings for presets, find_high_entropy_blobs for opaque candidates, and read_binary_slice for precise byte evidence. Use list_symbol_files, parse_symbols, summarize_debug_exposure and symbolicate for shipped debug artifacts and build-matched source lines. Use get_android_manifest_xml, get_android_resources, read_android_resource_xml and verify_android_signature for package security; on iOS use get_provisioning_profile, get_ios_package_security, search_plists and decode_plist_value. Use get_flutter_info, list_flutter_functions, get_flutter_function and list_flutter_strings for Flutter AOT snapshots on either platform. Use list_macho_members, get_macho_info and inspect_code_signature "
         "to inspect the architecture, UUID, exact hashes and signing metadata of any uploaded Mach-O member. "
         "For an embedded framework, dylib or extension, pass its member path to list_functions and get_function_detail; "
         "reuse the returned architecture and slice_offset with its image VM address so analyses stay scoped to that binary. "
@@ -75,7 +83,7 @@ mcp = MCPServer(
 def _get(path: str, **kwargs) -> Any:
     resp = requests.get(f"{API_BASE}{path}", timeout=30, **kwargs)
     if resp.status_code == 404:
-        raise NotFoundError(path)
+        raise NotFoundError(resp)
     resp.raise_for_status()
     return resp.json()
 
@@ -83,23 +91,23 @@ def _get(path: str, **kwargs) -> Any:
 def _post(path: str, **kwargs) -> Any:
     resp = requests.post(f"{API_BASE}{path}", timeout=30, **kwargs)
     if resp.status_code == 404:
-        raise NotFoundError(path)
+        raise NotFoundError(resp)
     resp.raise_for_status()
     return resp.json()
 
 
 def _not_found_returns(message: str):
-    """Converts a NotFoundError raised anywhere inside the wrapped tool into a
-    clean {"error": ...} result instead of letting an HTTP exception/traceback
-    reach the MCP client (e.g. for a made-up ipa_id, path, or class name)."""
+    """Return structured backend errors from API-backed tools."""
 
     def decorator(fn):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
-            except NotFoundError:
-                return {"error": message}
+            except NotFoundError as exc:
+                return api_error(exc, message)
+            except (requests.RequestException, ValueError, TimeoutError) as exc:
+                return api_error(exc)
 
         return wrapper
 
@@ -122,6 +130,31 @@ def _flatten_tree(nodes: list[dict], out: list[dict]) -> list[dict]:
     return out
 
 
+def _page_tree(tree, query, limit, cursor, path, glob, recursive):
+    # Deduplicate paths and use a stable sort order for all pages.
+    by_path = {item["path"]: item for item in _flatten_tree(tree, [])}
+    prefix = path.rstrip("/") + "/" if path else ""
+    items = []
+    for name, item in sorted(by_path.items()):
+        if prefix and not name.startswith(prefix):
+            continue
+        if not recursive and "/" in name[len(prefix):]:
+            continue
+        if query and query.lower() not in name.lower() and query.lower() not in item["name"].lower():
+            continue
+        if glob and not fnmatchcase(name, glob):
+            continue
+        items.append(item)
+    if cursor < 0:
+        return {"error": "cursor must be non-negative"}
+    limit = max(1, min(limit, MAX_LIST_LIMIT))
+    page = items[cursor:cursor + limit]
+    end = cursor + len(page)
+    return {"total_matches": len(items), "returned_count": len(page),
+            "truncated": end < len(items), "results": page,
+            "next_cursor": end if end < len(items) else None}
+
+
 def _paginate(items: list[Any], limit: int) -> dict:
     limit = max(1, min(limit, MAX_LIST_LIMIT))
     return {
@@ -133,6 +166,7 @@ def _paginate(items: list[Any], limit: int) -> dict:
 
 
 @mcp.tool()
+@_not_found_returns("IPA scan not found.")
 def upload_ipa(file_path: str, wait: bool = True, timeout_seconds: int = 300) -> dict:
     """Upload a local .ipa file to iOSDeOb for static analysis.
 
@@ -175,9 +209,16 @@ def upload_ipa(file_path: str, wait: bool = True, timeout_seconds: int = 300) ->
 
 
 @mcp.tool()
-def list_scans() -> list[dict]:
-    """List every .ipa previously uploaded to iOSDeOb, most recent first."""
-    return _get("/ipas")
+@_not_found_returns("Could not list IPA scans.")
+def list_scans(app_name: str | None = None, bundle: str | None = None, version: str | None = None,
+               since: str | None = None, status: str | None = None, limit: int | None = None,
+               platform: Literal["ios", "android"] = "ios") -> list[dict] | dict:
+    """List uploaded mobile scans, defaulting to iOS, newest first. Filter
+    by app name, bundle/package, exact version, ISO timestamp, status and limit."""
+    collection = "/ipas" if platform == "ios" else "/apks"
+    identity_key = "bundle" if platform == "ios" else "package"
+    return _get(collection, params={"app_name": app_name, identity_key: bundle, "version": version,
+                                    "since": since, "status": status, "limit": limit})
 
 
 @mcp.tool()
@@ -191,19 +232,19 @@ def get_scan_info(ipa_id: str) -> dict:
 
 @mcp.tool()
 @_not_found_returns("Scan not found.")
-def list_files(ipa_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT) -> dict:
-    """List files in the unzipped .ipa bundle, optionally filtered by a substring
-    match on name or path (case-insensitive). Use this to find e.g. Info.plist,
-    specific storyboards/nibs, embedded frameworks, or resource files."""
+def list_files(ipa_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT,
+                    cursor: int = 0, path: str | None = None, glob: str | None = None,
+                    recursive: bool = True) -> dict:
+    """List archive tree entries, including implicit directories. Filter by a
+    case-insensitive substring, archive-relative directory path, or case-sensitive
+    glob. Set recursive=False for immediate children only. Follow next_cursor
+    with the same filters until it is null. Use get_archive_manifest for raw ZIP entries."""
     tree = _get(f"/ipas/{ipa_id}/tree")
-    flat = _flatten_tree(tree, [])
-    if query:
-        q = query.lower()
-        flat = [n for n in flat if q in n["path"].lower() or q in n["name"].lower()]
-    return _paginate(flat, limit)
+    return _page_tree(tree, query, limit, cursor, path, glob, recursive)
 
 
 @mcp.tool()
+@_not_found_returns("Scan or file not found.")
 def read_file(ipa_id: str, path: str) -> dict:
     """Read one file's content from the bundle (path as returned by list_files).
     Text and plist files come back in full (plists as parsed JSON); large or
@@ -212,7 +253,7 @@ def read_file(ipa_id: str, path: str) -> dict:
     web UI to view images."""
     resp = requests.get(f"{API_BASE}/ipas/{ipa_id}/file", params={"path": path}, timeout=30)
     if resp.status_code == 404:
-        return {"error": "File not found in this scan's bundle."}
+        return api_error(NotFoundError(resp), "File not found in this scan's bundle.")
     resp.raise_for_status()
     data = resp.json()
     if data.get("kind") == "image":
@@ -430,6 +471,7 @@ def _android_class_path(apk_id: str, class_name: str) -> str:
 
 
 @mcp.tool()
+@_not_found_returns("Android scan not found.")
 def upload_apk(file_path: str, wait: bool = True, timeout_seconds: int = 600) -> dict:
     """Upload a local .apk or .aab file to AndroidDeOb for static analysis.
 
@@ -474,32 +516,53 @@ def upload_apk(file_path: str, wait: bool = True, timeout_seconds: int = 600) ->
 
 
 @mcp.tool()
-def list_android_scans() -> list[dict]:
-    """List every APK or AAB previously uploaded to AndroidDeOb, most recent first."""
-    return _get("/apks")
+@_not_found_returns("Could not list Android scans.")
+def list_android_scans(app_name: str | None = None, package: str | None = None, version: str | None = None,
+                       since: str | None = None, status: str | None = None, limit: int | None = None,
+                       platform: Literal["ios", "android"] = "android") -> list[dict] | dict:
+    """List uploaded mobile scans, defaulting to Android, newest first.
+    Filter by app name, package/bundle, exact version, ISO timestamp, status and limit."""
+    collection = "/apks" if platform == "android" else "/ipas"
+    identity_key = "package" if platform == "android" else "bundle"
+    return _get(collection, params={"app_name": app_name, identity_key: package, "version": version,
+                                    "since": since, "status": status, "limit": limit})
 
 
 @mcp.tool()
 @_not_found_returns("Android scan not found.")
-def get_android_scan_info(apk_id: str) -> dict:
-    """Get an Android scan's status plus its analysis/decompilation job history."""
+def get_android_scan_info(apk_id: str, include_security: bool = True) -> dict:
+    """Get Android scan status, job history, package manifest security flags
+    and verified signer fingerprints. Complete missing security metadata for
+    a ready scan; use include_security=False for a quick status-only request."""
     apk = _get(f"/apks/{apk_id}")
+    if include_security and apk.get("status") == "ready" and "security_manifest_available" in apk:
+        warnings = []
+        if not apk.get("security_manifest_available"):
+            result = package_manifest(apk_id, timeout_seconds=60)
+            if "error" in result:
+                warnings.append(result["error"])
+        if not apk.get("signature_checked"):
+            result = package_signature(apk_id, timeout_seconds=60)
+            if "error" in result:
+                warnings.append(result["error"])
+        apk = _get(f"/apks/{apk_id}")
+        if warnings:
+            apk["security_warnings"] = warnings
     apk["jobs"] = _get(f"/apks/{apk_id}/jobs")
     return apk
 
 
 @mcp.tool()
 @_not_found_returns("Android scan not found.")
-def list_android_files(apk_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT) -> dict:
-    """List files inside the APK archive, optionally filtered by a substring
-    match on name or path (case-insensitive). Use this to find AndroidManifest.xml,
-    classes*.dex, native libs under lib/, assets, res/, etc."""
+def list_android_files(apk_id: str, query: str | None = None, limit: int = DEFAULT_LIST_LIMIT,
+                    cursor: int = 0, path: str | None = None, glob: str | None = None,
+                    recursive: bool = True) -> dict:
+    """List archive tree entries, including implicit directories. Filter by a
+    case-insensitive substring, archive-relative directory path, or case-sensitive
+    glob. Set recursive=False for immediate children only. Follow next_cursor
+    with the same filters until it is null. Use get_archive_manifest for raw ZIP entries."""
     tree = _get(f"/apks/{apk_id}/tree")
-    flat = _flatten_tree(tree, [])
-    if query:
-        q = query.lower()
-        flat = [n for n in flat if q in n["path"].lower() or q in n["name"].lower()]
-    return _paginate(flat, limit)
+    return _page_tree(tree, query, limit, cursor, path, glob, recursive)
 
 
 @mcp.tool()
@@ -512,11 +575,7 @@ def read_android_file(apk_id: str, path: str) -> dict:
     prefer get_android_manifest, which returns the decoded/parsed form."""
     resp = requests.get(f"{API_BASE}/apks/{apk_id}/file", params={"path": path}, timeout=30)
     if resp.status_code == 404:
-        try:
-            detail = resp.json().get("detail")
-        except ValueError:
-            detail = None
-        return {"error": detail or "File not found in this APK (or scan not found)."}
+        return api_error(NotFoundError(resp), "File not found in this APK (or scan not found).")
     resp.raise_for_status()
     data = resp.json()
     if data.get("kind") == "image":
@@ -618,12 +677,17 @@ def decompile_android_class(apk_id: str, class_name: str, timeout_seconds: int =
     return {"error": "Timed out waiting for Android decompilation.", "job_id": job_id}
 
 
-def _flutter_result(apk_id: str, member: str, address: int | None = None):
-    deadline = time.monotonic() + 120
+def _flutter_result(apk_id: str, member: str, address: int | None = None,
+                    timeout_seconds: int = 120):
+    deadline = time.monotonic() + max(1, timeout_seconds)
     while time.monotonic() < deadline:
-        response = _post(f"/apks/{apk_id}/flutter", json={"member": member, "address": address})
-        if not response.get("pending"):
-            return response["result"]
+        response = requests.post(f"{API_BASE}/apks/{quote(apk_id, safe='')}/flutter",
+                                 json={"member": member, "address": address},
+                                 timeout=min(30, max(1, deadline - time.monotonic())))
+        response.raise_for_status()
+        state = response.json()
+        if not state.get("pending"):
+            return state["result"]
         time.sleep(1)
     raise TimeoutError("Flutter analysis is still running. Repeat the request to retrieve it.")
 
@@ -660,6 +724,13 @@ def get_android_flutter_function(apk_id: str, member: str, address: int, include
     return result
 
 
+register_artifact_tools(mcp, API_BASE)
+register_debug_symbol_tools(mcp, API_BASE)
+register_security_inventory_tools(mcp, API_BASE)
+register_mobile_workflow_tools(mcp, API_BASE)
+register_elf_tools(mcp, API_BASE)
+register_flutter_tools(mcp, API_BASE, _member_analysis, _flutter_result)
+package_manifest, package_signature = register_package_security_tools(mcp, API_BASE)
 register_webdeob_tools(mcp, API_BASE)
 register_iphone_log_tools(mcp)
 register_macho_tools(mcp, API_BASE)

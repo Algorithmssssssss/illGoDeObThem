@@ -10,7 +10,6 @@ import {
   ManifestInfo,
   androidJobSocketUrl,
   apkFileDownloadUrl,
-  deleteApk,
   getAndroidJob,
   getApkFilePreview,
   getApkTree,
@@ -43,6 +42,8 @@ export default function AndroidWorkbenchPage({
   selectedApkId,
   onSelectApk,
   onApksChanged,
+  onDeleteApk,
+  deletingCount,
   jumpTarget,
   onJumpDone,
 }: {
@@ -50,6 +51,8 @@ export default function AndroidWorkbenchPage({
   selectedApkId: string | null;
   onSelectApk: (id: string | null) => void;
   onApksChanged: () => void;
+  onDeleteApk: (id: string) => Promise<void>;
+  deletingCount: number;
   jumpTarget: WorkbenchTarget | null;
   onJumpDone: () => void;
 }) {
@@ -293,15 +296,11 @@ export default function AndroidWorkbenchPage({
 
   async function handleDeleteApk(apk: APK, e: MouseEvent) {
     e.stopPropagation();
-    if (!window.confirm(`Delete "${apk.original_filename}" and all of its analysis data? This can't be undone.`)) {
+    if (!window.confirm(`Delete "${apk.original_filename}", its uploaded app file, and all of its analysis data? This can't be undone.`)) {
       return;
     }
     try {
-      await deleteApk(apk.id);
-      if (selectedApkId === apk.id) {
-        onSelectApk(null);
-      }
-      onApksChanged();
+      await onDeleteApk(apk.id);
     } catch (e) {
       window.alert(`Failed to delete: ${(e as Error).message}`);
     }
@@ -343,7 +342,12 @@ export default function AndroidWorkbenchPage({
               </button>
             </div>
           ))}
-          {apks.length === 0 && <div className="empty-hint small">No scans yet.</div>}
+          {deletingCount > 0 && (
+            <div className="empty-hint small" role="status">
+              {deletingCount === 1 ? "Deleting scan…" : `Deleting ${deletingCount} scans…`}
+            </div>
+          )}
+          {apks.length === 0 && deletingCount === 0 && <div className="empty-hint small">No scans yet.</div>}
         </div>
       </aside>
       <Divider kind="scan" />

@@ -1,19 +1,20 @@
 import hashlib
 import json
-import mimetypes
 import os
 import uuid
 import zipfile
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Header, Query
 from sqlalchemy.orm import Session
 
+from ..artifacts import archive_manifest, artifact_sha256, delete_uploaded_scan, download_archive, download_member
 from ..celery_client import enqueue_analyze_apk, enqueue_cleanup_apk, enqueue_decompile_class
 from ..config import settings
 from ..db import get_db
 from ..fileread import read_member_preview
 from ..models import APK, AndroidJob, ApkFileTreeNode, ManifestRecord, DexClass, DecompiledSource
+from ..scan_catalog import matches_scan, protection_hints
 from ..schemas import (
     APKOut,
     ApkFileTreeNodeOut,
@@ -86,8 +87,19 @@ async def upload_apk(file: UploadFile = File(...), db: Session = Depends(get_db)
 
 
 @router.get("", response_model=list[APKOut])
-def list_apks(db: Session = Depends(get_db)):
-    return db.query(APK).order_by(APK.uploaded_at.desc()).all()
+def list_apks(app_name: str | None = None, package: str | None = None, version: str | None = None,
+              since: datetime | None = None, status: str | None = None,
+              limit: int | None = Query(None, ge=1, le=1000), db: Session = Depends(get_db)):
+    results = []
+    for apk in db.query(APK).order_by(APK.uploaded_at.desc(), APK.id.desc()).all():
+        row = _apk_metadata(apk, enrich=False)
+        if matches_scan(row.model_dump(), app_name, package, version, since, status):
+            row.sha256 = artifact_sha256(apk)
+            row.protection = protection_hints(apk.storage_path, "android")
+            results.append(row)
+            if limit is not None and len(results) >= limit:
+                break
+    return results
 
 
 @router.get("/{apk_id}", response_model=APKOut)
@@ -95,7 +107,27 @@ def get_apk(apk_id: str, db: Session = Depends(get_db)):
     apk = db.get(APK, apk_id)
     if not apk:
         raise HTTPException(404, "APK not found")
-    return apk
+    return _apk_metadata(apk)
+
+
+def _apk_metadata(apk, enrich=True):
+    result = APKOut.model_validate(apk)
+    if enrich:
+        result.sha256 = artifact_sha256(apk)
+        result.protection = protection_hints(apk.storage_path, "android")
+    if apk.security_manifest_json:
+        result.security_manifest_available = True
+        for key, value in json.loads(apk.security_manifest_json).items():
+            if key in type(result).model_fields:
+                setattr(result, key, value)
+    if apk.security_signature_json:
+        signature = json.loads(apk.security_signature_json)
+        result.signature_checked = True
+        result.signature_verified = signature.get("verified")
+        result.signer_cert_sha256 = signature.get("cert_sha256")
+        result.signer_cert_sha256s = [signer["cert_sha256"] for signer in signature.get("signers", [])
+                                      if signer.get("cert_sha256")]
+    return result
 
 
 @router.delete("/{apk_id}", status_code=204)
@@ -104,13 +136,7 @@ def delete_apk(apk_id: str, db: Session = Depends(get_db)):
     if not apk:
         raise HTTPException(404, "APK not found")
 
-    if os.path.exists(apk.storage_path):
-        os.remove(apk.storage_path)
-
-    db.delete(apk)  # cascades to file tree, manifest, classes, sources, jobs
-    db.commit()
-
-    enqueue_cleanup_apk(apk_id)
+    delete_uploaded_scan(db, apk, enqueue_cleanup_apk)
     return None
 
 
@@ -306,36 +332,29 @@ def get_file_preview(apk_id: str, path: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{apk_id}/file/download")
-def download_file(apk_id: str, path: str, db: Session = Depends(get_db)):
-    apk = db.get(APK, apk_id)
-    if not apk:
+def download_file(apk_id: str, path: str, range_header: str | None = Header(None, alias="Range"),
+                  db: Session = Depends(get_db)):
+    artifact = db.get(APK, apk_id)
+    if not artifact:
         raise HTTPException(404, "APK not found")
+    return download_member(artifact, path, range_header)
 
-    try:
-        zf = zipfile.ZipFile(apk.storage_path)
-        info = zf.getinfo(path)
-        stream = zf.open(path)
-    except KeyError:
-        raise HTTPException(404, "File not found in archive")
-    except zipfile.BadZipFile:
-        raise HTTPException(500, "Stored archive is corrupt")
 
-    filename = path.rsplit("/", 1)[-1]
-    mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+@router.get("/{apk_id}/download")
+def download_original(apk_id: str, range_header: str | None = Header(None, alias="Range"),
+                      db: Session = Depends(get_db)):
+    artifact = db.get(APK, apk_id)
+    if not artifact:
+        raise HTTPException(404, "APK not found")
+    return download_archive(artifact, range_header)
 
-    def iter_and_close():
-        try:
-            while chunk := stream.read(1024 * 256):
-                yield chunk
-        finally:
-            stream.close()
-            zf.close()
 
-    return StreamingResponse(
-        iter_and_close(),
-        media_type=mime,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Content-Length": str(info.file_size),
-        },
-    )
+@router.get("/{apk_id}/archive-manifest")
+def get_archive_manifest(apk_id: str, cursor: int = Query(0, ge=0),
+                         limit: int = Query(200, ge=1, le=1000), path: str | None = None,
+                         glob: str | None = None, include_hashes: bool = False,
+                         db: Session = Depends(get_db)):
+    artifact = db.get(APK, apk_id)
+    if not artifact:
+        raise HTTPException(404, "APK not found")
+    return archive_manifest(artifact, cursor, limit, path, glob, include_hashes)

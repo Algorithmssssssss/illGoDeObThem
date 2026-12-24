@@ -193,12 +193,160 @@ export default function McpDocsPage() {
           </p>
 
           <div className="docs-tool-group">
+            <div className="tool-group-label">Mobile scan artifacts</div>
+            <ToolRow tag="reads" name="get_artifact_metadata" args="(scan_id, platform)">
+              Archive SHA-256, size, application identity and version. Use ios or android as the platform.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_artifact_hashes" args="(scan_id, platform)">
+              Original archive integrity metadata.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_archive_manifest" args="(scan_id, platform, cursor=0, limit=200, path?, glob?, include_hashes=false)">
+              Actual ZIP entries, with optional member hashes. Follow next_cursor until null.
+            </ToolRow>
+            <ToolRow tag="writes" tagLabel="exports" name="download_artifact" args="(scan_id, platform, dest_path?)">
+              Export the complete original archive to the MCP host and verify its SHA-256.
+            </ToolRow>
+            <ToolRow tag="writes" tagLabel="exports" name="download_archive_member" args="(scan_id, platform, path, dest_path?, offset?, length?)">
+              Export a single file or a member-relative byte range to the MCP host.
+            </ToolRow>
+            <ToolRow tag="reads" name="search_artifact" args="(scan_id, platform, query_regex, literal=false, path_glob?, …)">
+              Search member contents with offsets, native virtual addresses, deduplicated locations and masked secret-like values.
+            </ToolRow>
+            <ToolRow tag="reads" name="search_strings" args="(scan_id, platform, category=all, query?, path_glob?, …)">
+              Extract strings or presets for URLs, hosts, cloud keys, PEM blocks, JWTs, storage keys and high-entropy candidates.
+            </ToolRow>
+            <ToolRow tag="reads" name="find_high_entropy_blobs" args="(scan_id, platform, path_glob?, min_length=64, min_entropy=3.5, …)">
+              Locate opaque Base64-like or hex strings with entropy, length and masked evidence.
+            </ToolRow>
+            <ToolRow tag="reads" name="read_binary_slice" args="(scan_id, platform, path, offset=0, length=256)">
+              Read exact member bytes as hex, with native segment mappings when available.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_scan_artifact_summary" args="(scan_id, platform)">
+              Summarize archive entries, extensions, ABIs, frameworks, debug files and potential protected containers.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Flutter and Dart AOT</div>
+            <ToolRow tag="reads" name="get_flutter_info" args="(scan_id, platform, member?, architecture?, slice_offset?)">
+              Discover snapshot libraries, symbol sets, Dart and Flutter versions when available, and debug file hints.
+            </ToolRow>
+            <ToolRow tag="reads" name="list_flutter_functions" args="(scan_id, platform, member?, architecture?, query?, offset=0, limit=50)">
+              Index legacy and unified Dart snapshot functions. Recover names where possible and follow next_offset.
+            </ToolRow>
+            <ToolRow tag="compute" tagLabel="analyzes AOT" name="get_flutter_function" args="(scan_id, platform, member?, architecture?, address?, name?)">
+              Resolve a function by address or name, with Dart and native decompilation when supported.
+            </ToolRow>
+            <ToolRow tag="reads" name="list_flutter_strings" args="(scan_id, platform, member?, architecture?, query?, offset=0, limit=50)">
+              Search decoded Dart object-table strings with masking and matching literal byte offsets.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Package security</div>
+            <ToolRow tag="reads" name="get_android_manifest_xml" args="(apk_id, module=base)">
+              Full manifest XML, application flags, exported components, permissions, intent filters and resolved configuration references.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_android_resources" args="(apk_id, query?, type?, offset=0, limit=50)">
+              Search compiled resource names, IDs, values and archive paths.
+            </ToolRow>
+            <ToolRow tag="reads" name="read_android_resource_xml" args="(apk_id, path)">
+              Decode binary resource XML, including obfuscated filenames and AAB protobuf XML.
+            </ToolRow>
+            <ToolRow tag="reads" name="verify_android_signature" args="(apk_id)">
+              Verify APK signing schemes and signer certificate/public-key fingerprints with apksigner.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_provisioning_profile" args="(ipa_id, path?)">
+              Decode the embedded provisioning profile and verify its CMS content signature.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_ios_package_security" args="(ipa_id)">
+              Read App Transport Security, Firebase configuration and decoded DartDefines with masking.
+            </ToolRow>
+            <ToolRow tag="reads" name="search_plists" args="(ipa_id, keys?, path_glob?, offset=0, limit=50)">
+              Search nested keys in shipped XML and binary plists.
+            </ToolRow>
+            <ToolRow tag="reads" name="decode_plist_value" args="(ipa_id, path, key, encoding=auto)">
+              Decode an exact plist value, Base64 or DartDefines with credential masking.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Debug symbols and symbolication</div>
+            <ToolRow tag="reads" name="list_symbol_files" args="(scan_id, platform, query?, include_embedded=true, offset=0, limit=100)">
+              Inventory shipped and embedded debug artifacts with sizes and build identities.
+            </ToolRow>
+            <ToolRow tag="reads" name="parse_symbols" args="(scan_id, path, platform, query?, architecture?, offset=0, limit=200)">
+              Recover function names, source paths, developer build locations and security-related symbols.
+            </ToolRow>
+            <ToolRow tag="reads" name="summarize_debug_exposure" args="(scan_id, platform, include_embedded=true)">
+              Summarize debug exposure, project-associated symbols and per-file coverage.
+            </ToolRow>
+            <ToolRow tag="reads" name="symbolicate" args="(scan_id, addresses, platform, member?, symbol_path?, address_kind=virtual, runtime_base?)">
+              Resolve virtual, image-relative or relocated runtime addresses to build-matched functions and source lines.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Security inventories</div>
+            <ToolRow tag="reads" name="scan_secrets" args="(scan_id, platform, path_glob?, classification?, offset=0, limit=100)">
+              Masked credential and identifier candidates, confidence, deduplication and source locations.
+            </ToolRow>
+            <ToolRow tag="reads" name="inventory_endpoints" args="(scan_id, platform, query?, path_glob?, offset=0, limit=100)">
+              Inventory URLs, hosts and relative routes with credential-safe paths and source offsets.
+            </ToolRow>
+            <ToolRow tag="reads" name="inventory_tls_pins" args="(scan_id, platform, peer_scan_id?)">
+              Inspect declared iOS and Android SPKI pin sets and optionally compare pinned domains.
+            </ToolRow>
+            <ToolRow tag="writes" name="export_secret_register" args="(scan_id, platform, dest_path, path_glob?)">
+              Save an explicit owner-only JSON register containing full candidate values.
+            </ToolRow>
+            <ToolRow tag="writes" name="export_revocation_csv" args="(scan_id, platform, dest_path, path_glob?)">
+              Save an explicit owner-only CSV of credential and revocation candidates.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Cross-platform scan workflow</div>
+            <ToolRow tag="reads" name="list_mobile_scans" args="(platform?, app_name?, bundle_or_package?, version?, since?, status?, offset=0, limit=100)">
+              Discover both platforms with identity, version, hash and protection hints.
+            </ToolRow>
+            <ToolRow tag="reads" name="find_latest_app_pair" args="(app_name?, version?, bundle_or_package?, platforms?, ios_bundle_id?, android_package?)">
+              Select the newest complete group with matching app identity and exact version.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_protection_profile" args="(scan_id, platform?)">
+              Inspect protection artifacts, Flutter snapshot variants, debug files, encryption and security flags.
+            </ToolRow>
+            <ToolRow tag="reads" name="compare_scans" args="(a, b, platform_a?, platform_b?, sections?, limit=100)">
+              Compare masked credentials, endpoints, symbols, TLS pins, plist keys and signing metadata.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
+            <div className="tool-group-label">Android ELF native libraries</div>
+            <ToolRow tag="reads" name="list_elf_members" args="(apk_id, query?, abi?, architecture?, offset=0, limit=100, include_hashes=false)">
+              Discover ELF binaries across APK and AAB paths with architecture, ABI and optional hashes.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_elf_info" args="(apk_id, member, abi?)">
+              Inspect ELF build identity, segments, sections, dynamic dependencies, symbols and hardening indicators.
+            </ToolRow>
+            <ToolRow tag="reads" name="list_native_functions" args="(apk_id, member, abi?, query?, kind=defined, include_unwind=true, offset=0, limit=100)">
+              List exported, imported and unwind-derived functions with virtual addresses and source confidence.
+            </ToolRow>
+            <ToolRow tag="reads" name="disassemble_native" args="(apk_id, member, address?, name?, count=32, address_kind=virtual, runtime_base?, mode=auto)">
+              Decode executable instructions using the member architecture and mapped ELF addresses.
+            </ToolRow>
+            <ToolRow tag="reads" name="get_elf_strings" args="(apk_id, member, abi?, query?, min_length=4, encoding=all, section?, scope=all, offset=0, limit=100)">
+              Search masked ASCII and UTF-16 strings with exact member offsets and mapped addresses.
+            </ToolRow>
+          </div>
+
+          <div className="docs-tool-group">
             <div className="tool-group-label">iOS scans</div>
             <ToolRow tag="writes" name="upload_ipa" args="(file_path, wait=true, timeout_seconds=300)">
               Uploads a local .ipa and blocks until extraction finishes (or fails/times out), returning the scan
               record.
             </ToolRow>
-            <ToolRow tag="reads" name="list_scans" args="()">
+            <ToolRow tag="reads" name="list_scans" args="(app_name?, bundle?, version?, since?, status?, limit?, platform=ios)">
               Every .ipa previously uploaded, most recent first.
             </ToolRow>
             <ToolRow tag="reads" name="get_scan_info" args="(ipa_id)">
@@ -208,8 +356,8 @@ export default function McpDocsPage() {
 
           <div className="docs-tool-group">
             <div className="tool-group-label">iOS bundle contents</div>
-            <ToolRow tag="reads" name="list_files" args="(ipa_id, query?, limit=50)">
-              Search the unzipped bundle by filename/path substring — Info.plist, storyboards, embedded frameworks.
+            <ToolRow tag="reads" name="list_files" args="(ipa_id, query?, limit=50, cursor=0, path?, glob?, recursive=true)">
+              Search the bundle tree by substring, directory or glob. Follow next_cursor and use recursive=false for direct children.
             </ToolRow>
             <ToolRow tag="reads" name="read_file" args="(ipa_id, path)">
               Text and plists come back in full; large/binary files as a hex preview + metadata. Image bytes are
@@ -305,18 +453,18 @@ export default function McpDocsPage() {
               Uploads a local .apk or .aab and blocks until extraction/parsing finishes (or fails/times out), returning the
               scan record.
             </ToolRow>
-            <ToolRow tag="reads" name="list_android_scans" args="()">
+            <ToolRow tag="reads" name="list_android_scans" args="(app_name?, package?, version?, since?, status?, limit?, platform=android)">
               Every APK or AAB previously uploaded, most recent first.
             </ToolRow>
-            <ToolRow tag="reads" name="get_android_scan_info" args="(apk_id)">
-              Status plus the full analysis/decompilation job history.
+            <ToolRow tag="reads" name="get_android_scan_info" args="(apk_id, include_security=true)">
+              Status, analysis job history and package-security flags and signer fingerprints.
             </ToolRow>
           </div>
 
           <div className="docs-tool-group">
             <div className="tool-group-label">Android bundle &amp; manifest</div>
-            <ToolRow tag="reads" name="list_android_files" args="(apk_id, query?, limit=50)">
-              Search the APK or AAB archive by filename/path substring — classes*.dex, lib/, assets/, res/.
+            <ToolRow tag="reads" name="list_android_files" args="(apk_id, query?, limit=50, cursor=0, path?, glob?, recursive=true)">
+              Search the APK or AAB tree by substring, directory or glob. Follow next_cursor and use recursive=false for direct children.
             </ToolRow>
             <ToolRow tag="reads" name="read_android_file" args="(apk_id, path)">
               Text/XML/JSON come back in full; large/binary files as a hex preview + metadata. Image bytes are never

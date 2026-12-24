@@ -139,7 +139,7 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export async function listIpas(): Promise<IPA[]> {
-  return json(await fetch(`${API_BASE}/ipas`));
+  return json(await fetch(`${API_BASE}/ipas`, { cache: "no-store" }));
 }
 
 export async function getIpa(id: string): Promise<IPA> {

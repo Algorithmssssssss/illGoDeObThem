@@ -5,9 +5,16 @@ from pydantic import BaseModel
 
 
 class IPAOut(BaseModel):
+    platform: str = "ios"
+    protection: Optional[dict] = None
     id: str
     original_filename: str
+    sha256: Optional[str] = None
     size_bytes: int
+    app_name: Optional[str] = None
+    bundle_id: Optional[str] = None
+    version_name: Optional[str] = None
+    build_number: Optional[str] = None
     status: str
     error_message: Optional[str] = None
     uploaded_at: datetime
@@ -329,8 +336,11 @@ class DynamicCompletePayload(BaseModel):
 
 
 class APKOut(BaseModel):
+    platform: str = "android"
+    protection: Optional[dict] = None
     id: str
     original_filename: str
+    sha256: Optional[str] = None
     size_bytes: int
     status: str
     error_message: Optional[str] = None
@@ -340,6 +350,20 @@ class APKOut(BaseModel):
     version_code: Optional[str] = None
     min_sdk_version: Optional[str] = None
     target_sdk_version: Optional[str] = None
+    security_manifest_available: bool = False
+    signature_checked: bool = False
+    signature_verified: Optional[bool] = None
+    is_split: Optional[bool] = None
+    split_name: Optional[str] = None
+    split_types: list[str] = []
+    signer_cert_sha256: Optional[str] = None
+    signer_cert_sha256s: list[str] = []
+    uses_cleartext: Optional[bool] = None
+    allow_backup: Optional[bool] = None
+    debuggable: Optional[bool] = None
+    network_security_config: Optional[str] = None
+    full_backup_content: Optional[str] = None
+    data_extraction_rules: Optional[str] = None
     uploaded_at: datetime
 
     class Config:

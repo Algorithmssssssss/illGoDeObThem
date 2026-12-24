@@ -49,7 +49,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Static Dart AOT snapshot reader. Pin each release asset and keep its MIT license.
-ARG DAE_VERSION=0.1.17
+ARG DAE_VERSION=0.1.18
 RUN python - <<'PYTHON'
 import hashlib
 import os
@@ -58,8 +58,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 arch, digest = {
-    "aarch64": ("arm64", "2dcb6da98bae489b81ed378000b6840924aac4177aa11568668deaf08ee9eaaa"),
-    "x86_64": ("x64", "47253768c5be76d5dbf37d4c65e0898f38e349e7f105a086d0e62475099b5978"),
+    "aarch64": ("arm64", "35cc3cdffbccff25797b5ac58ec481efb0228236429c7020fbaee50270b6362c"),
+    "x86_64": ("x64", "9bac56d82d4cdd4cccbb3f077643d580a146299fe3db28feb5e1aa837e2dcae3"),
 }[platform.machine()]
 version = os.environ["DAE_VERSION"]
 for url, target, checksum in [

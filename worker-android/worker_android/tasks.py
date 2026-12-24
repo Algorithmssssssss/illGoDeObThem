@@ -75,3 +75,28 @@ def decompile_class(self, apk_id: str, job_id: str, storage_path: str, class_nam
 @celery_app.task(name="worker_android.tasks.cleanup_apk")
 def cleanup_apk(apk_id: str) -> bool:
     return True
+
+
+@celery_app.task(name="worker_android.tasks.package_security")
+def package_security(job_id: str, storage_path: str, operation: str, argument: str):
+    from .package_security import manifest, resources, resource_xml, verify_signature
+
+    try:
+        if operation == "manifest":
+            result = manifest(storage_path, argument or "base")
+        elif operation == "resources":
+            result = resources(storage_path)
+        elif operation == "resource_xml":
+            result = resource_xml(storage_path, argument)
+        elif operation == "signature":
+            result = verify_signature(storage_path)
+        else:
+            raise ValueError("Unsupported Android package analysis")
+        payload = {"result": result}
+    except KeyError as exc:
+        payload = {"error": str(exc), "code": "RESOURCE_NOT_FOUND"}
+    except Exception as exc:
+        payload = {"error": str(exc) or "Package analysis failed", "code": "PACKAGE_ANALYSIS_FAILED"}
+    response = requests.post(f"{API_INTERNAL_URL}/internal/android-package/{job_id}/complete",
+                             json=payload, headers=_headers(), timeout=120)
+    response.raise_for_status()

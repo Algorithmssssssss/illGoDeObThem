@@ -477,13 +477,173 @@ python3 -m venv .venv
       </p>
 
       <div class="tool-group">
+        <div class="tool-group-title">Mobile scan artifacts</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_artifact_metadata<span class="args">(scan_id, platform)</span></div>
+          <div class="tool-desc">Archive SHA-256, size, app identity and version. Use ios or android as the platform.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_artifact_hashes<span class="args">(scan_id, platform)</span></div>
+          <div class="tool-desc">Original archive integrity metadata.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_archive_manifest<span class="args">(scan_id, platform, cursor=0, limit=200, path?, glob?, include_hashes=false)</span></div>
+          <div class="tool-desc">Actual ZIP entries, with optional member hashes. Follow next_cursor until null.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag write">exports</span> download_artifact<span class="args">(scan_id, platform, dest_path?)</span></div>
+          <div class="tool-desc">Export the complete original archive to the MCP host and verify SHA-256.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag write">exports</span> download_archive_member<span class="args">(scan_id, platform, path, dest_path?, offset?, length?)</span></div>
+          <div class="tool-desc">Export one file or member-relative byte range to the MCP host.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> search_artifact<span class="args">(scan_id, platform, query_regex, literal=false, path_glob?, …)</span></div>
+          <div class="tool-desc">Search member contents with offsets, native virtual addresses, deduplicated locations and masked secret-like values.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> search_strings<span class="args">(scan_id, platform, category=all, query?, path_glob?, …)</span></div>
+          <div class="tool-desc">Extract strings or presets for URLs, hosts, cloud keys, PEM blocks, JWTs, storage keys and high-entropy candidates.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> find_high_entropy_blobs<span class="args">(scan_id, platform, path_glob?, min_length=64, min_entropy=3.5, …)</span></div>
+          <div class="tool-desc">Locate opaque Base64-like or hex strings with entropy, length and masked evidence.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> read_binary_slice<span class="args">(scan_id, platform, path, offset=0, length=256)</span></div>
+          <div class="tool-desc">Read exact member bytes as hex, with native segment mappings when available.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_scan_artifact_summary<span class="args">(scan_id, platform)</span></div>
+          <div class="tool-desc">Summarize archive entries, extensions, ABIs, frameworks, debug files and potential protected containers.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Flutter and Dart AOT</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_flutter_info<span class="args">(scan_id, platform, member?, architecture?, slice_offset?)</span></div>
+          <div class="tool-desc">Discover snapshot libraries, symbol sets, Dart and Flutter versions when available, and debug file hints.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_flutter_functions<span class="args">(scan_id, platform, member?, architecture?, query?, offset=0, limit=50)</span></div>
+          <div class="tool-desc">Index legacy and unified Dart snapshot functions. Recover names where possible and follow next_offset.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">analyzes AOT</span> get_flutter_function<span class="args">(scan_id, platform, member?, architecture?, address?, name?)</span></div>
+          <div class="tool-desc">Resolve a Dart AOT function by address or name, with Dart and native decompilation when supported.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_flutter_strings<span class="args">(scan_id, platform, member?, architecture?, query?, offset=0, limit=50)</span></div>
+          <div class="tool-desc">Search decoded Dart object-table strings with masking and matching literal byte offsets.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Package security</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_manifest_xml<span class="args">(apk_id, module=base)</span></div>
+          <div class="tool-desc">Full manifest XML, security flags, permissions, exported components and resource references.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_resources<span class="args">(apk_id, query?, type?, offset=0, limit=50)</span></div>
+          <div class="tool-desc">Search compiled resource names, IDs, values and archive paths.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> read_android_resource_xml<span class="args">(apk_id, path)</span></div>
+          <div class="tool-desc">Decode binary resource XML, including obfuscated filenames and AAB protobuf XML.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> verify_android_signature<span class="args">(apk_id)</span></div>
+          <div class="tool-desc">Verify APK signing schemes and signer certificate/public-key fingerprints.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_provisioning_profile<span class="args">(ipa_id, path?)</span></div>
+          <div class="tool-desc">Decode the embedded profile and verify its CMS content signature.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_ios_package_security<span class="args">(ipa_id)</span></div>
+          <div class="tool-desc">Read App Transport Security, Firebase config and decoded DartDefines with masking.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> search_plists<span class="args">(ipa_id, keys?, path_glob?, offset=0, limit=50)</span></div>
+          <div class="tool-desc">Search nested keys in shipped XML and binary plists.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> decode_plist_value<span class="args">(ipa_id, path, key, encoding=auto)</span></div>
+          <div class="tool-desc">Decode an exact plist value, Base64 or DartDefines with credential masking.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Debug symbols and symbolication</div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_symbol_files<span class="args">(scan_id, platform, query?, include_embedded=true, offset=0, limit=100)</span></div>
+          <div class="tool-desc">Inventory shipped and embedded debug artifacts with sizes and build identities.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> parse_symbols<span class="args">(scan_id, path, platform, query?, architecture?, offset=0, limit=200)</span></div>
+          <div class="tool-desc">Recover function names, source paths, developer build locations and security-related symbols.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> summarize_debug_exposure<span class="args">(scan_id, platform, include_embedded=true)</span></div>
+          <div class="tool-desc">Summarize debug exposure, project-associated symbols and per-file coverage.</div>
+        </div>
+        <div class="tool">
+          <div class="tool-sig"><span class="tool-tag read">reads</span> symbolicate<span class="args">(scan_id, addresses, platform, member?, symbol_path?, address_kind=virtual, runtime_base?)</span></div>
+          <div class="tool-desc">Resolve virtual, image-relative or relocated runtime addresses to build-matched functions and source lines.</div>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Security inventories</div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> scan_secrets<span class="args">(scan_id, platform, path_glob?, classification?, offset=0, limit=100)</span></div>
+          <div class="tool-desc">Masked credential and identifier candidates, confidence, deduplication and source locations.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> inventory_endpoints<span class="args">(scan_id, platform, query?, path_glob?, offset=0, limit=100)</span></div>
+          <div class="tool-desc">Inventory URLs, hosts and relative routes with credential-safe paths and source offsets.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> inventory_tls_pins<span class="args">(scan_id, platform, peer_scan_id?)</span></div>
+          <div class="tool-desc">Inspect declared iOS and Android SPKI pin sets and optionally compare pinned domains.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag write">writes</span> export_secret_register<span class="args">(scan_id, platform, dest_path, path_glob?)</span></div>
+          <div class="tool-desc">Save an explicit owner-only JSON register containing full candidate values.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag write">writes</span> export_revocation_csv<span class="args">(scan_id, platform, dest_path, path_glob?)</span></div>
+          <div class="tool-desc">Save an explicit owner-only CSV of credential and revocation candidates.</div></div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Cross-platform scan workflow</div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> list_mobile_scans<span class="args">(platform?, app_name?, bundle_or_package?, version?, since?, status?, offset=0, limit=100)</span></div>
+          <div class="tool-desc">Discover both platforms with identity, version, hash and protection hints.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> find_latest_app_pair<span class="args">(app_name?, version?, bundle_or_package?, platforms?, ios_bundle_id?, android_package?)</span></div>
+          <div class="tool-desc">Select the newest complete group with matching app identity and exact version.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> get_protection_profile<span class="args">(scan_id, platform?)</span></div>
+          <div class="tool-desc">Inspect protection artifacts, Flutter snapshot variants, debug files, encryption and security flags.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> compare_scans<span class="args">(a, b, platform_a?, platform_b?, sections?, limit=100)</span></div>
+          <div class="tool-desc">Compare masked credentials, endpoints, symbols, TLS pins, plist keys and signing metadata.</div></div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">Android ELF native libraries</div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> list_elf_members<span class="args">(apk_id, query?, abi?, architecture?, offset=0, limit=100, include_hashes=false)</span></div>
+          <div class="tool-desc">Discover ELF binaries across APK and AAB paths with architecture, ABI and optional hashes.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> get_elf_info<span class="args">(apk_id, member, abi?)</span></div>
+          <div class="tool-desc">Inspect ELF build identity, segments, sections, dynamic dependencies, symbols and hardening indicators.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> list_native_functions<span class="args">(apk_id, member, abi?, query?, kind=defined, include_unwind=true, offset=0, limit=100)</span></div>
+          <div class="tool-desc">List exported, imported and unwind-derived functions with virtual addresses and source confidence.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> disassemble_native<span class="args">(apk_id, member, address?, name?, count=32, address_kind=virtual, runtime_base?, mode=auto)</span></div>
+          <div class="tool-desc">Decode executable instructions using the member architecture and mapped ELF addresses.</div></div>
+        <div class="tool"><div class="tool-sig"><span class="tool-tag read">reads</span> get_elf_strings<span class="args">(apk_id, member, abi?, query?, min_length=4, encoding=all, section?, scope=all, offset=0, limit=100)</span></div>
+          <div class="tool-desc">Search masked ASCII and UTF-16 strings with exact member offsets and mapped addresses.</div></div>
+      </div>
+
+      <div class="tool-group">
         <div class="tool-group-title">iOS scans</div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag write">writes</span> upload_ipa<span class="args">(file_path, wait=true, timeout_seconds=300)</span></div>
           <div class="tool-desc">Uploads a local .ipa and blocks until extraction finishes (or fails/times out), returning the scan record.</div>
         </div>
         <div class="tool">
-          <div class="tool-sig"><span class="tool-tag read">reads</span> list_scans<span class="args">()</span></div>
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_scans<span class="args">(app_name?, bundle?, version?, since?, status?, limit?, platform=ios)</span></div>
           <div class="tool-desc">Every .ipa previously uploaded, most recent first.</div>
         </div>
         <div class="tool">
@@ -495,8 +655,8 @@ python3 -m venv .venv
       <div class="tool-group">
         <div class="tool-group-title">iOS bundle contents</div>
         <div class="tool">
-          <div class="tool-sig"><span class="tool-tag read">reads</span> list_files<span class="args">(ipa_id, query?, limit=50)</span></div>
-          <div class="tool-desc">Search the unzipped bundle by filename/path substring — Info.plist, storyboards, embedded frameworks.</div>
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_files<span class="args">(ipa_id, query?, limit=50, cursor=0, path?, glob?, recursive=true)</span></div>
+          <div class="tool-desc">Search the bundle tree by substring, directory or glob. Follow next_cursor and use recursive=false for direct children.</div>
         </div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag read">reads</span> read_file<span class="args">(ipa_id, path)</span></div>
@@ -539,20 +699,20 @@ python3 -m venv .venv
           <div class="tool-desc">Uploads a local .apk and blocks until extraction/parsing finishes (or fails/times out), returning the scan record.</div>
         </div>
         <div class="tool">
-          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_scans<span class="args">()</span></div>
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_scans<span class="args">(app_name?, package?, version?, since?, status?, limit?, platform=android)</span></div>
           <div class="tool-desc">Every .apk previously uploaded, most recent first.</div>
         </div>
         <div class="tool">
-          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_scan_info<span class="args">(apk_id)</span></div>
-          <div class="tool-desc">Status plus the full analysis/decompilation job history.</div>
+          <div class="tool-sig"><span class="tool-tag read">reads</span> get_android_scan_info<span class="args">(apk_id, include_security=true)</span></div>
+          <div class="tool-desc">Status, analysis job history and package-security flags and signer fingerprints.</div>
         </div>
       </div>
 
       <div class="tool-group">
         <div class="tool-group-title">Android bundle &amp; manifest</div>
         <div class="tool">
-          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_files<span class="args">(apk_id, query?, limit=50)</span></div>
-          <div class="tool-desc">Search the APK archive by filename/path substring — classes*.dex, lib/, assets/, res/.</div>
+          <div class="tool-sig"><span class="tool-tag read">reads</span> list_android_files<span class="args">(apk_id, query?, limit=50, cursor=0, path?, glob?, recursive=true)</span></div>
+          <div class="tool-desc">Search the APK/AAB tree by substring, directory or glob. Follow next_cursor and use recursive=false for direct children.</div>
         </div>
         <div class="tool">
           <div class="tool-sig"><span class="tool-tag read">reads</span> read_android_file<span class="args">(apk_id, path)</span></div>

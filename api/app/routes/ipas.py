@@ -1,15 +1,15 @@
 import hashlib
 import json
-import mimetypes
 import os
 import uuid
 import zipfile
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Header, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..artifacts import archive_manifest, artifact_sha256, delete_uploaded_scan, download_archive, download_member
 from ..celery_client import enqueue_analyze_ipa, enqueue_cleanup_binary, enqueue_disassemble_function
 from ..config import settings
 from ..db import get_db
@@ -17,6 +17,7 @@ from ..fileread import read_member_preview
 from ..models import IPA, Job, FileTreeNode, PlistRecord, ObjCClass, DisasmResult, SymbolEntry
 from ..reflutter_dump import read_flutter_names
 from ..services import get_merged_functions
+from ..scan_catalog import archive_info, matches_scan, primary_plist, protection_hints
 from ..schemas import (
     IPAOut,
     FileTreeNodeOut,
@@ -82,8 +83,24 @@ async def upload_ipa(file: UploadFile = File(...), db: Session = Depends(get_db)
 
 
 @router.get("", response_model=list[IPAOut])
-def list_ipas(db: Session = Depends(get_db)):
-    return db.query(IPA).order_by(IPA.uploaded_at.desc()).all()
+def list_ipas(app_name: str | None = None, bundle: str | None = None, version: str | None = None,
+              since: datetime | None = None, status: str | None = None,
+              limit: int | None = Query(None, ge=1, le=1000), db: Session = Depends(get_db)):
+    ipas = db.query(IPA).order_by(IPA.uploaded_at.desc(), IPA.id.desc()).all()
+    records = db.query(PlistRecord).filter(PlistRecord.kind == "info").all()
+    by_id = {}
+    for record in records:
+        by_id.setdefault(record.ipa_id, []).append(record)
+    results = []
+    for ipa in ipas:
+        row = _ipa_metadata(ipa, by_id.get(ipa.id, []), enrich=False)
+        if matches_scan(row.model_dump(), app_name, bundle, version, since, status):
+            row.sha256 = artifact_sha256(ipa)
+            row.protection = protection_hints(ipa.storage_path, "ios")
+            results.append(row)
+            if limit is not None and len(results) >= limit:
+                break
+    return results
 
 
 @router.get("/{ipa_id}", response_model=IPAOut)
@@ -91,7 +108,27 @@ def get_ipa(ipa_id: str, db: Session = Depends(get_db)):
     ipa = db.get(IPA, ipa_id)
     if not ipa:
         raise HTTPException(404, "IPA not found")
-    return ipa
+    records = db.query(PlistRecord).filter_by(ipa_id=ipa.id, kind="info").all()
+    return _ipa_metadata(ipa, records)
+
+
+def _ipa_metadata(ipa, records, enrich=True):
+    result = IPAOut.model_validate(ipa)
+    if enrich:
+        result.sha256 = artifact_sha256(ipa)
+        result.protection = protection_hints(ipa.storage_path, "ios")
+    parsed = primary_plist(records) or archive_info(ipa.storage_path)
+    if isinstance(parsed, dict):
+        for field, keys in {
+            "app_name": ("CFBundleDisplayName", "CFBundleName"),
+            "bundle_id": ("CFBundleIdentifier",),
+            "version_name": ("CFBundleShortVersionString",),
+            "build_number": ("CFBundleVersion",),
+        }.items():
+            value = next((parsed[key] for key in keys if parsed.get(key)), None)
+            if isinstance(value, (str, int, float)):
+                setattr(result, field, str(value))
+    return result
 
 
 @router.delete("/{ipa_id}", status_code=204)
@@ -100,13 +137,7 @@ def delete_ipa(ipa_id: str, db: Session = Depends(get_db)):
     if not ipa:
         raise HTTPException(404, "IPA not found")
 
-    if os.path.exists(ipa.storage_path):
-        os.remove(ipa.storage_path)
-
-    db.delete(ipa)  # cascades to file tree, plists, classes, symbols, disasm results, jobs
-    db.commit()
-
-    enqueue_cleanup_binary(ipa_id)  # removes the worker's cached binary slice, if any
+    delete_uploaded_scan(db, ipa, enqueue_cleanup_binary)
     return None
 
 
@@ -292,36 +323,29 @@ def get_file_preview(ipa_id: str, path: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{ipa_id}/file/download")
-def download_file(ipa_id: str, path: str, db: Session = Depends(get_db)):
-    ipa = db.get(IPA, ipa_id)
-    if not ipa:
+def download_file(ipa_id: str, path: str, range_header: str | None = Header(None, alias="Range"),
+                  db: Session = Depends(get_db)):
+    artifact = db.get(IPA, ipa_id)
+    if not artifact:
         raise HTTPException(404, "IPA not found")
+    return download_member(artifact, path, range_header)
 
-    try:
-        zf = zipfile.ZipFile(ipa.storage_path)
-        info = zf.getinfo(path)
-        stream = zf.open(path)
-    except KeyError:
-        raise HTTPException(404, "File not found in archive")
-    except zipfile.BadZipFile:
-        raise HTTPException(500, "Stored archive is corrupt")
 
-    filename = path.rsplit("/", 1)[-1]
-    mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+@router.get("/{ipa_id}/download")
+def download_original(ipa_id: str, range_header: str | None = Header(None, alias="Range"),
+                      db: Session = Depends(get_db)):
+    artifact = db.get(IPA, ipa_id)
+    if not artifact:
+        raise HTTPException(404, "IPA not found")
+    return download_archive(artifact, range_header)
 
-    def iter_and_close():
-        try:
-            while chunk := stream.read(1024 * 256):
-                yield chunk
-        finally:
-            stream.close()
-            zf.close()
 
-    return StreamingResponse(
-        iter_and_close(),
-        media_type=mime,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Content-Length": str(info.file_size),
-        },
-    )
+@router.get("/{ipa_id}/archive-manifest")
+def get_archive_manifest(ipa_id: str, cursor: int = Query(0, ge=0),
+                         limit: int = Query(200, ge=1, le=1000), path: str | None = None,
+                         glob: str | None = None, include_hashes: bool = False,
+                         db: Session = Depends(get_db)):
+    artifact = db.get(IPA, ipa_id)
+    if not artifact:
+        raise HTTPException(404, "IPA not found")
+    return archive_manifest(artifact, cursor, limit, path, glob, include_hashes)

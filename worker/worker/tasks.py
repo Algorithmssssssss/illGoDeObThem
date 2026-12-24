@@ -122,3 +122,18 @@ def android_flutter(job_id: str, storage_path: str, member: str, address: int | 
         json=payload, headers=_headers(), timeout=60,
     )
     response.raise_for_status()
+
+
+@celery_app.task(name="worker.tasks.flutter_strings")
+def flutter_strings(job_id: str, storage_path: str, member: str, platform: str,
+                    slice_offset: int, slice_size: int | None):
+    from .flutter_strings import analyze_strings
+
+    try:
+        payload = {"result": analyze_strings(storage_path, member, slice_offset, slice_size)}
+    except Exception as exc:
+        payload = {"error": str(exc) or "DART_STRINGS_UNAVAILABLE"}
+    endpoint = (f"/internal/android-jobs/{job_id}/flutter" if platform == "android"
+                else f"/internal/macho-analysis/{job_id}/complete")
+    response = requests.post(f"{API_INTERNAL_URL}{endpoint}", json=payload, headers=_headers(), timeout=60)
+    response.raise_for_status()

@@ -487,6 +487,207 @@ Claude Code, or a generic one) with the right absolute paths for your clone
 of this repo already filled in, plus a tool reference and troubleshooting
 tips. Or see [mcp-server/server.py](mcp-server/server.py) directly.
 
+### Download and browse mobile scan artifacts (v1.8)
+
+Use `platform="ios"` for IPA scans and `platform="android"` for APK or AAB scans.
+
+- `get_artifact_metadata(scan_id, platform)` returns application identity and version,
+  filename, archive size, SHA-256 and upload status.
+- `get_artifact_hashes(scan_id, platform)` returns the archive integrity metadata.
+- `get_archive_manifest(scan_id, platform, cursor=0, limit=200, path?, glob?, include_hashes=false)`
+  lists actual ZIP entries and optionally hashes each returned file. Follow `next_cursor`
+  with the same filters until it is null.
+- `download_artifact(scan_id, platform, dest_path?)` streams the original archive to the MCP
+  host and verifies its SHA-256. Omit the destination for a temporary local directory.
+- `download_archive_member(scan_id, platform, path, dest_path?, offset?, length?)` exports a
+  member or a byte range. Offsets are relative to the uncompressed member.
+
+Existing `list_files` and `list_android_files` support `cursor`, `path`, `glob` and
+`recursive=false` for directory browsing. Their tree listings include implicit directories.
+Use the archive manifest when counting physical ZIP entries.
+
+The REST endpoints `/api/ipas/{ipa_id}/download` and `/api/apks/{apk_id}/download` serve the
+original archives with integrity headers. Both whole-archive and member download endpoints
+accept single HTTP byte ranges, with `206 Partial Content` for satisfiable ranges.
+
+### Search mobile archive contents (v1.8)
+
+- `search_artifact(scan_id, platform, query_regex, literal=false, case_sensitive=false, path_glob?, ...)`
+  searches archive member contents and groups identical matches across files and ABIs.
+- `search_strings(scan_id, platform, category="all", query?, path_glob?, ...)` extracts printable
+  strings or presets for URLs, hosts, cloud keys, PEM blocks, JWTs, storage keys and high-entropy candidates.
+- `find_high_entropy_blobs(scan_id, platform, path_glob?, min_length=64, min_entropy=3.5, ...)`
+  returns candidate lengths, entropy, encodings and source offsets with values masked.
+- `read_binary_slice(scan_id, platform, path, offset=0, length=256)` reads exact bytes as hex
+  (up to 64 KiB), including a SHA-256 of the slice and file-backed native segment mapping.
+- `get_scan_artifact_summary(scan_id, platform)` summarizes entry counts, sizes, extensions,
+  Android ABIs, iOS frameworks, debug files and potential protected containers.
+
+Search results include archive-relative member paths, member-relative byte offsets as integers and
+hex strings, the encoding, a deduplication key, hit counts and bounded contexts. ELF load segments
+and Mach-O slices provide virtual addresses when the matched source bytes are file-backed. The
+search API masks recognized secret-like strings and opaque values by default. Explicit binary slice
+reads return raw bytes.
+
+Search defaults to UTF-8 bytes and UTF-16LE text with a BOM or ASCII-compatible embedded strings.
+Pass `decode=["utf8","utf16le","base64"]` to also search decoded contiguous Base64 candidates.
+For decoded matches, offsets point to the originating encoded bytes and include a decoded offset.
+
+Follow `next_cursor` with the same filters and member cursor for more result groups, then use
+`next_member_cursor` if the search exhausted its archive-byte budget. Coverage reports skipped
+members, incomplete regex searches and oversized Base64 candidates. Searches have a 256 MiB per-member
+limit, a 768 MiB per-call byte budget, a 4 MiB Base64 candidate decoding limit, and a bounded time and
+occurrence budget. Narrow the member glob when coverage is incomplete.
+
+### Inspect Flutter AOT snapshots (v1.8)
+
+The unified Flutter MCP tools accept `platform="android"` (APK/AAB) or `platform="ios"` (IPA).
+
+- `get_flutter_info(scan_id, platform, member?, architecture?, slice_offset?)` discovers Flutter
+  libraries and reports legacy or unified snapshot symbols, snapshot hash, builds and engine versions
+  where identifiable, along with shipped debug files and protection hints.
+- `list_flutter_functions(scan_id, platform, member?, architecture?, slice_offset?, query?, offset=0, limit=50)`
+  indexes the Dart instruction table, recovers names where supported, and retains address-based
+  placeholders for unnamed code. Follow `next_offset`.
+- `get_flutter_function(scan_id, platform, member?, architecture?, slice_offset?, address?, name?)`
+  resolves exactly one function by address or name. Includes native decompilation, Dart pseudocode,
+  and matching object-pool strings when the decoder provides them.
+- `list_flutter_strings(scan_id, platform, member?, architecture?, slice_offset?, query?, offset=0, limit=50)`
+  searches actual decoded Dart object-table strings, groups duplicate values and masks recognized
+  credentials. Matching literal byte offsets are reported when present in the selected binary.
+
+Both legacy VM/isolate symbol sets and newer unified Dart snapshot symbols are supported. Android
+members are selected by full archive path (for example `lib/arm64-v8a/libapp.so`); iOS members use
+`App.framework/App` and exact Mach-O slice selection. Omit the member to select the preferred library.
+Names recovered from obfuscated snapshots may still be obfuscated. Shipped symbol-map files are
+listed for further analysis, and their original address/name mapping is a separate symbolication task.
+
+### Inspect Android and iOS package security (v1.8)
+
+Android tools use the existing Android analysis worker and the platform APK signature verifier.
+
+- `get_android_manifest_xml(apk_id, module="base")` decodes the manifest and returns full XML,
+  application security flags, declared and resolved component attributes, intent filters, SDK
+  versions, metadata and network-security/backup resource references.
+- `get_android_resources(apk_id, query?, type?, offset=0, limit=50)` searches compiled resource
+  names, IDs, values and archive paths. Follow `next_offset` for more entries.
+- `read_android_resource_xml(apk_id, path)` decodes the XML at its precise archive path, even
+  when its filename is obfuscated.
+- `verify_android_signature(apk_id)` checks the original APK with apksigner and returns overall
+  verification, individual signature schemes, signer certificate/public-key SHA-256 fingerprints
+  and diagnostics. APK scheme verification requires an APK; detached v4 signatures are separate.
+- `get_android_scan_info(apk_id, include_security=true)` also fills missing security metadata for
+  ready scans.
+
+For iOS:
+
+- `get_provisioning_profile(ipa_id, path?)` verifies and decodes the embedded provisioning
+  profile's CMS signature and reads team identity, expiration and provisioning entitlements.
+  CMS content verification does not establish certificate-chain trust.
+- `get_ios_package_security(ipa_id)` exposes the main app's ATS settings, Firebase configuration
+  and decoded Dart defines when present.
+- `search_plists(ipa_id, keys?, path_glob?, offset=0, limit=50)` searches XML and binary plists,
+  including nested keys. `decode_plist_value(ipa_id, path, key, encoding="auto")` reads an exact
+  value or decodes Base64/DartDefines.
+- `get_macho_info` and `list_macho_members` expose `cryptid`, `fairplay_encrypted` and whether
+  an encryption load command was present for each architecture slice.
+
+Credential-like values are masked in package metadata. Android resource tables include APK
+configurations and AAB protobuf item values; complex AAB compound values are identified separately.
+
+### Inspect debug symbols and symbolicate addresses (v1.8)
+
+These read-only tools work against existing IPA and APK scans and their shipped debug artifacts.
+
+- `list_symbol_files(scan_id, platform="ios", query?, include_embedded=true, offset=0, limit=100)`
+  inventories shipped symbols, dSYM/DWARF, ELF debug files, symbol maps and embedded debug information.
+- `parse_symbols(scan_id, path, platform="ios", query?, architecture?, slice_offset?, offset=0, limit=200)`
+  recovers function names, source paths, developer build locations and security-related symbols.
+  Search by name, path or hexadecimal address and follow the pagination metadata.
+- `summarize_debug_exposure(scan_id, platform="ios", include_embedded=true)` reports debug artifact
+  sizes, source-path categories, project-associated security symbols and coverage limits.
+- `symbolicate(scan_id, addresses, platform="ios", member?, symbol_path?, architecture?, slice_offset?, build_uuid?, build_id?, address_kind="virtual", runtime_base?)`
+  resolves up to 100 addresses per call to original functions and available source lines. Use
+  `image_offset` for image-relative PCs or `runtime` with the image load address to account for relocation.
+
+Apple version-7 symbol caches (including shipped Flutter symbols), Mach-O dSYM/DWARF and ELF
+debug information support address resolution. External debug artifacts are matched by Mach-O UUID
+and architecture or ELF build ID/debuglink CRC. Standalone artifacts without a matching binary
+are labeled accordingly. Unsupported symbol cache variants and map files can expose names and
+paths, with address mapping explicitly marked unavailable. Existing iOS crash triage uses
+build-matched source lines and function names when present.
+
+### Inventory mobile credentials, endpoints and TLS pins (v1.8)
+
+- `scan_secrets(scan_id, platform, path_glob?, include_identifiers=true, include_entropy=true, classification?, offset=0, limit=100)`
+  reports masked candidate credentials, restricted API keys, public identifiers, key material,
+  keystore files and opaque strings with confidence and deduplicated archive locations.
+- `inventory_endpoints(scan_id, platform, query?, path_glob?, offset=0, limit=100)` inventories
+  HTTP(S) URLs, candidate hosts and relative API routes. URL credentials and query values are
+  excluded. Source offsets are member-relative. Decoded structured values use field names.
+- `inventory_tls_pins(scan_id, platform, peer_scan_id?)` reads declared ATS and Android network
+  security pin sets, inherited domains, SPKI hashes and expiration where applicable. Supply
+  the opposite-platform scan to compare pinned domain coverage.
+- `export_secret_register(scan_id, platform, dest_path, path_glob?)` explicitly writes a
+  restricted JSON register containing full candidate values to a new local file.
+- `export_revocation_csv(scan_id, platform, dest_path, path_glob?)` explicitly writes a
+  restricted credential-candidate CSV. Both exports use owner-only file permissions and
+  return file metadata through MCP.
+
+Candidate findings are heuristic and do not establish credential validity or reachability.
+The pin inventory covers declared platform configuration. Programmatic pinning requires
+separate analysis. Scan responses include coverage and budget limits for large archives.
+
+### Cross-platform scan discovery and comparison (v1.8)
+
+- `list_mobile_scans(platform?, app_name?, bundle_or_package?, version?, since?, status?, offset=0, limit=100)`
+  lists both platforms with app identity, version, hash and protection hints. The existing
+  `list_scans` and `list_android_scans` tools also accept filters and a limit.
+- `find_latest_app_pair(app_name?, version?, bundle_or_package?, platforms?, ios_bundle_id?, android_package?)`
+  selects the newest complete group of ready scans with a shared identity and exact version.
+  A single bundle/package ID can anchor selection of the matching counterpart. Explicit platform
+  IDs also support apps with different display names. If no matching pair
+  exists, the result includes the latest individual candidates.
+- `get_protection_profile(scan_id, platform?)` reports observed Projprt and ToolChecker artifacts,
+  Flutter/Dart versions and snapshot symbol variants, debug files, resource-name obfuscation
+  candidates, Android debuggable and iOS FairPlay encryption and signing entitlement metadata.
+- `compare_scans(a, b, platform_a?, platform_b?, sections?, limit=100, path_glob_a?, path_glob_b?)`
+  compares scans in the direction A to B. Select endpoints, secrets, symbols, TLS pins, plist
+  keys or signing. Diffs include counts, bounded evidence and the coverage of each inventory.
+  Credential values remain masked and plist comparisons include key names only.
+
+Protection indicators are static observations. A missing indicator may reflect a stripped or
+unsupported artifact. Resource filename obfuscation is a heuristic. iOS signing information
+is read from embedded metadata, including BER-encoded CMS signer identifiers and provisioning
+certificate fingerprints. Android signature verification uses the existing verifier.
+
+### Inspect Android ELF native libraries (v1.8)
+
+Use these read-only tools with any uploaded Android APK or AAB. ELF members are discovered
+from their binary headers, including native libraries stored under module or asset paths.
+
+- `list_elf_members(apk_id, query?, abi?, architecture?, offset=0, limit=100, include_hashes=false)`
+  inventories ELF architectures, ABI paths, sizes, header metadata and optional SHA-256 hashes.
+- `get_elf_info(apk_id, member, abi?)` reports the build ID, ELF type, image base, entry point,
+  program headers, sections, dynamic dependencies, imports/exports, stripping status, and
+  static RELRO, stack execution and stack-protection indicators.
+- `list_native_functions(apk_id, member, abi?, query?, kind="defined", include_unwind=true, offset=0, limit=100)`
+  enumerates defined functions, imported names or exports. It uses symbol tables and available
+  ELF unwind tables. Recovered starts without an original name use `sub_<address>` labels and
+  report their source and range confidence. Imports have no defined code address.
+- `disassemble_native(apk_id, member, address?, name?, abi?, count=32, address_kind="virtual", runtime_base?, mode="auto")`
+  decodes instructions using Capstone for the ELF architecture. Address modes include virtual,
+  file offset, image offset and runtime address with a load base. On 32-bit ARM, select
+  `arm` or `thumb` if the binary provides insufficient mode evidence.
+- `get_elf_strings(apk_id, member, abi?, query?, min_length=4, encoding="all", section?, scope="all", offset=0, limit=100)`
+  returns masked ASCII and ASCII-compatible UTF-16 string candidates, exact file offsets, mapped virtual addresses
+  and section names. Follow `next_offset` for more results.
+
+Use an exact archive member path when the same library exists in multiple ABIs. The decoder
+operates on bytes without executing the uploaded library. Stripped binaries may lack sufficient
+metadata to recover every function boundary or original name. Use the existing Flutter/Dart
+tools for individual Dart AOT functions in a recognized Flutter snapshot.
+
 ### Inspect IPA Mach-O binaries and signatures from MCP
 
 Phase 1 adds read-only inspection of existing uploaded IPA archives (no re-upload

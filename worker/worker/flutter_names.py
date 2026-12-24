@@ -42,6 +42,7 @@ def _merge_names(entries: list[dict], rows: list[str]) -> None:
         primary, *aliases = candidates
         if fn["name"].startswith(("Flutter sub_", "Flutter VM sub_")):
             fn["name"] = primary
+            fn["name_source"] = "dart_snapshot"
         else:
             aliases = [name for name in candidates if name != fn["name"]]
         if aliases:

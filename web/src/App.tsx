@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { IPA, listIpas } from "./api";
-import { APK, listApks } from "./androidApi";
+import { useEffect, useState } from "react";
+import { deleteIpa, listIpas } from "./api";
+import { deleteApk, listApks } from "./androidApi";
+import { useScanList } from "./useScanList";
 import { CompareSelection, PendingJump } from "./jump";
 import NavRail, { type AppView } from "./components/NavRail";
 import PlatformSwitch, { type Platform } from "./components/PlatformSwitch";
@@ -40,10 +41,10 @@ export default function App() {
   const [view, setView] = useState<AppView>("workbench");
   const [logsVisited, setLogsVisited] = useState(platform === "logs");
 
-  const [ipas, setIpas] = useState<IPA[]>([]);
+  const { scans: ipas, pendingCount: deletingIpas, refresh: refreshIpas, deleteScan: deleteIpaScan } = useScanList(listIpas, deleteIpa);
   const [selectedIpaId, setSelectedIpaId] = useState<string | null>(null);
 
-  const [apks, setApks] = useState<APK[]>([]);
+  const { scans: apks, pendingCount: deletingApks, refresh: refreshApks, deleteScan: deleteApkScan } = useScanList(listApks, deleteApk);
   const [selectedApkId, setSelectedApkId] = useState<string | null>(null);
   const [agentContext, setAgentContext] = useState<{ scanId: string | null } | null>(
     () => platform === "agent" ? { scanId: null } : null,
@@ -55,18 +56,42 @@ export default function App() {
   // Set by a Compare-page jump; the Workbench clears it once it has landed.
   const [pendingJump, setPendingJump] = useState<PendingJump | null>(null);
 
-  const refreshIpas = useCallback(() => {
-    listIpas().then(setIpas).catch(console.error);
-  }, []);
-
-  const refreshApks = useCallback(() => {
-    listApks().then(setApks).catch(console.error);
-  }, []);
-
   useEffect(() => {
     refreshIpas();
     refreshApks();
   }, [refreshIpas, refreshApks]);
+
+  async function removeIpa(id: string) {
+    const wasSelected = selectedIpaId === id;
+    setSelectedIpaId((current) => current === id ? null : current);
+    try {
+      await deleteIpaScan(id);
+      setIpaCompare((current) => ({
+        a: current.a === id ? "" : current.a,
+        b: current.b === id ? "" : current.b,
+      }));
+      setPendingJump((current) => current?.scanId === id ? null : current);
+    } catch (error) {
+      if (wasSelected) setSelectedIpaId((current) => current ?? id);
+      throw error;
+    }
+  }
+
+  async function removeApk(id: string) {
+    const wasSelected = selectedApkId === id;
+    setSelectedApkId((current) => current === id ? null : current);
+    try {
+      await deleteApkScan(id);
+      setApkCompare((current) => ({
+        a: current.a === id ? "" : current.a,
+        b: current.b === id ? "" : current.b,
+      }));
+      setPendingJump((current) => current?.scanId === id ? null : current);
+    } catch (error) {
+      if (wasSelected) setSelectedApkId((current) => current ?? id);
+      throw error;
+    }
+  }
 
   function changePlatform(next: Platform) {
     if (next === "logs") setLogsVisited(true);
@@ -141,6 +166,8 @@ export default function App() {
               selectedIpaId={selectedIpaId}
               onSelectIpa={setSelectedIpaId}
               onIpasChanged={refreshIpas}
+              onDeleteIpa={removeIpa}
+              deletingCount={deletingIpas}
               jumpTarget={pendingJump?.scanId === selectedIpaId ? pendingJump.target : null}
               onJumpDone={() => setPendingJump(null)}
             />
@@ -167,6 +194,8 @@ export default function App() {
               selectedApkId={selectedApkId}
               onSelectApk={setSelectedApkId}
               onApksChanged={refreshApks}
+              onDeleteApk={removeApk}
+              deletingCount={deletingApks}
               jumpTarget={pendingJump?.scanId === selectedApkId ? pendingJump.target : null}
               onJumpDone={() => setPendingJump(null)}
             />

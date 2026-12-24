@@ -165,6 +165,8 @@ class APK(Base):
     status = Column(String, default="pending")  # pending, extracting, ready, failed
     error_message = Column(Text, nullable=True)
     warnings_json = Column(Text, nullable=True)
+    security_manifest_json = Column(Text, nullable=True)
+    security_signature_json = Column(Text, nullable=True)
     app_name = Column(String, nullable=True)
     package_name = Column(String, nullable=True)
     version_name = Column(String, nullable=True)
@@ -178,7 +180,22 @@ class APK(Base):
     jobs = relationship("AndroidJob", back_populates="apk", cascade="all, delete-orphan")
     dex_classes = relationship("DexClass", cascade="all, delete-orphan")
     flutter_results = relationship("AndroidFlutterResult", cascade="all, delete-orphan")
+    package_results = relationship("AndroidPackageResult", cascade="all, delete-orphan")
     decompiled_sources = relationship("DecompiledSource", cascade="all, delete-orphan")
+
+
+class AndroidPackageResult(Base):
+    """Cached read-only package metadata per operation and archive member."""
+
+    __tablename__ = "android_package_results"
+    apk_id = Column(String, ForeignKey("apks.id"), primary_key=True)
+    operation = Column(String, primary_key=True)
+    argument = Column(String, primary_key=True)
+    job_id = Column(String, unique=True, nullable=False, default=gen_id)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    data_json = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    error_code = Column(String, nullable=True)
 
 
 class AndroidFlutterResult(Base):

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..celery_client import celery_client
+from ..artifact_search import _preview
 from ..db import get_db
 from ..models import APK, AndroidFlutterResult, ApkFileTreeNode, gen_id
 from ..reflutter_dump import read_flutter_names
@@ -18,7 +19,7 @@ from .android_jobs import _require_internal_token
 
 router = APIRouter(tags=["android-flutter"])
 INDEX = -1
-NAMES_VERSION = 1
+NAMES_VERSION = 2
 
 
 def _set_imported_name(fn, name):
@@ -67,6 +68,9 @@ def _detail(db, row):
             "caller_name": caller["name"] if caller else None,
         })
     result["callers_in"] = callers
+    for item in result.get("object_pool_strings", []):
+        raw = item["value"].encode("utf-8")
+        item["value"], _, item["masked"] = _preview(raw, 0, len(raw), 0)
     return result
 
 
@@ -80,8 +84,11 @@ def analyze_flutter(apk_id: str, body: FlutterRequest, db: Session = Depends(get
     row = db.get(AndroidFlutterResult, key)
     # A legacy index may include manually imported names. Keep it available
     # until the replacement arrives, then overlay those names by address.
-    upgrade = row and row.data_json and address == INDEX and row.names_version is None
-    upgrade_detail = row and row.data_json and address != INDEX and "dart_error" not in json.loads(row.data_json)
+    expired = bool(row and datetime.utcnow() - row.started_at > timedelta(minutes=11))
+    upgrade = (row and row.data_json and address == INDEX and row.names_version != NAMES_VERSION
+               and (row.names_version != 0 or expired))
+    upgrade_failed = row and address == INDEX and row.error and row.names_version != NAMES_VERSION
+    upgrade_detail = row and row.data_json and address != INDEX and json.loads(row.data_json).get("dart_decoder_version") != 2
     if row and row.data_json and not upgrade and not upgrade_detail:
         if address != INDEX:
             return {"result": _detail(db, row)}
@@ -89,18 +96,31 @@ def analyze_flutter(apk_id: str, body: FlutterRequest, db: Session = Depends(get
             return {"pending": True}
         return {"result": json.loads(row.data_json)}
     if row:
-        expired = datetime.utcnow() - row.started_at > timedelta(minutes=11)
         if not upgrade and not upgrade_detail and not row.error and not expired:
             return {"pending": True}
-        if not upgrade and not upgrade_detail and not body.retry:
-            raise HTTPException(422, row.error or "Flutter analysis timed out")
+        if not upgrade and not upgrade_detail and not upgrade_failed and not body.retry:
+            message = row.error or "Flutter analysis timed out"
+            if "NO_AOT_SYMBOLS" in message or "No Dart isolate AOT symbols" in message:
+                from ..flutter_metadata import EXPECTED_SYMBOLS
+                raise HTTPException(422, detail={"code": "NO_AOT_SYMBOLS", "message": message,
+                                                 "expected_symbol_sets": EXPECTED_SYMBOLS,
+                                                 "detected_symbols": message.partition("detected ")[2].split(", ") if "detected " in message else []})
+            raise HTTPException(422, message)
+        previous_id = row.job_id
+        changes = {"job_id": gen_id(), "started_at": datetime.utcnow(), "error": None}
         if upgrade:
-            row.names_version = 0
+            changes["names_version"] = 0
         if upgrade_detail:
-            row.data_json = None
-        row.job_id = gen_id()
-        row.started_at = datetime.utcnow()
-        row.error = None
+            changes["data_json"] = None
+        updated = db.query(AndroidFlutterResult).filter_by(job_id=previous_id).filter(
+            AndroidFlutterResult.data_json.is_not(None) if upgrade or upgrade_detail
+            else AndroidFlutterResult.data_json.is_(None)
+        ).update(changes, synchronize_session=False)
+        db.commit()
+        db.expire_all()
+        if not updated:
+            return {"pending": True}
+        row = db.get(AndroidFlutterResult, key)
     else:
         if not re.fullmatch(r"(?:[^/]+/)?lib/[^/]+/libapp\.so", body.member):
             raise HTTPException(400, "Expected a Flutter libapp.so path")
@@ -149,7 +169,7 @@ def complete_flutter(job_id: str, payload: dict, db: Session = Depends(get_db)):
                             _set_imported_name(fn, imported[fn["address"]])
                 row.names_version = NAMES_VERSION
             row.data_json = json.dumps(result, separators=(",", ":"))
-        elif row.data_json:
+        elif row.address == INDEX:
             row.names_version = NAMES_VERSION
         db.commit()
     return {"ok": True}

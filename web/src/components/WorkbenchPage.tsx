@@ -9,7 +9,6 @@ import {
   Job,
   ObjCClass,
   PlistEntry,
-  deleteIpa,
   fileDownloadUrl,
   getClasses,
   getDisasm,
@@ -50,6 +49,8 @@ export default function WorkbenchPage({
   selectedIpaId,
   onSelectIpa,
   onIpasChanged,
+  onDeleteIpa,
+  deletingCount,
   jumpTarget,
   onJumpDone,
 }: {
@@ -57,6 +58,8 @@ export default function WorkbenchPage({
   selectedIpaId: string | null;
   onSelectIpa: (id: string | null) => void;
   onIpasChanged: () => void;
+  onDeleteIpa: (id: string) => Promise<void>;
+  deletingCount: number;
   jumpTarget: WorkbenchTarget | null;
   onJumpDone: () => void;
 }) {
@@ -331,15 +334,11 @@ export default function WorkbenchPage({
 
   async function handleDeleteIpa(ipa: IPA, e: MouseEvent) {
     e.stopPropagation();
-    if (!window.confirm(`Delete "${ipa.original_filename}" and all of its analysis data? This can't be undone.`)) {
+    if (!window.confirm(`Delete "${ipa.original_filename}", its uploaded app file, and all of its analysis data? This can't be undone.`)) {
       return;
     }
     try {
-      await deleteIpa(ipa.id);
-      if (selectedIpaId === ipa.id) {
-        onSelectIpa(null);
-      }
-      onIpasChanged();
+      await onDeleteIpa(ipa.id);
     } catch (e) {
       window.alert(`Failed to delete: ${(e as Error).message}`);
     }
@@ -381,7 +380,12 @@ export default function WorkbenchPage({
               </button>
             </div>
           ))}
-          {ipas.length === 0 && <div className="empty-hint small">No scans yet.</div>}
+          {deletingCount > 0 && (
+            <div className="empty-hint small" role="status">
+              {deletingCount === 1 ? "Deleting scan…" : `Deleting ${deletingCount} scans…`}
+            </div>
+          )}
+          {ipas.length === 0 && deletingCount === 0 && <div className="empty-hint small">No scans yet.</div>}
         </div>
       </aside>
       <Divider kind="scan" />

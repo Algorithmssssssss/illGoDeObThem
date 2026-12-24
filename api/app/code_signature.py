@@ -4,6 +4,7 @@ import base64
 import hashlib
 import plistlib
 import struct
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from xml.parsers.expat import ExpatError
@@ -260,8 +261,21 @@ def cms_metadata(data: bytes) -> dict:
     try:
         signers = _cms_signers(data)
     except MachOError as exc:
-        signers = []
-        result["warnings"].append(f"Could not identify CMS signers: {exc}")
+        # Some Apple CMS blobs use BER indefinite-length containers.
+        # OpenSSL can normalize these to definite-length DER, allowing
+        # the same issuer-and-serial parser to identify embedded signers.
+        try:
+            normalized = subprocess.run(
+                ["openssl", "cms", "-cmsout", "-inform", "DER", "-outform", "DER"],
+                input=data, capture_output=True, timeout=10,
+            )
+            if normalized.returncode or not 0 < len(normalized.stdout) <= 16 * 1024 * 1024:
+                raise MachOError("CMS normalization failed")
+            signers = _cms_signers(normalized.stdout)
+            result["signer_encoding_normalized"] = True
+        except (OSError, subprocess.TimeoutExpired, MachOError):
+            signers = []
+            result["warnings"].append(f"Could not identify CMS signers: {exc}")
     matched = set()
     for cert in certificates:
         try:

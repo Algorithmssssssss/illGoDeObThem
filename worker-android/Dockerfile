@@ -28,6 +28,22 @@ ENV APKTOOL_JAR=/opt/apktool.jar
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Use the already-installed headless JRE. Extract the pinned verifier jars
+# from Debian's signed packages without pulling in the desktop JRE/GTK stack.
+ARG APKSIGNER_VERSION=35.0.2-1
+RUN apt-get update && \
+    mkdir -p /tmp/apksigner-package && cd /tmp/apksigner-package && \
+    apt-get download apksigner=${APKSIGNER_VERSION} libapksig-java=${APKSIGNER_VERSION} && \
+    dpkg-deb -x apksigner_*.deb extracted && dpkg-deb -x libapksig-java_*.deb extracted && \
+    mkdir -p /usr/share/java /usr/share/doc/apksigner /usr/share/doc/libapksig-java && \
+    cp -L extracted/usr/share/java/apksigner.jar /usr/share/java/apksigner.jar && \
+    cp -L extracted/usr/share/java/apksig.jar /usr/share/java/apksig.jar && \
+    cp extracted/usr/share/doc/apksigner/copyright /usr/share/doc/apksigner/copyright && \
+    cp extracted/usr/share/doc/libapksig-java/copyright /usr/share/doc/libapksig-java/copyright && \
+    printf '#!/bin/sh\nexec java -Xmx1024M -jar /usr/share/java/apksigner.jar "$@"\n' > /usr/local/bin/apksigner && \
+    chmod +x /usr/local/bin/apksigner && \
+    cd / && rm -rf /tmp/apksigner-package /var/lib/apt/lists/*
+
 COPY worker_android ./worker_android
 
 CMD ["celery", "-A", "worker_android.celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
